@@ -155,14 +155,15 @@ _phys_done:
     ld a, (hl)
     or a
     jr z, _mx0
-    jr nc, _mxpos
-    ld a, (car_x)
-    sub b
-    ld (car_x), a
-    jr _mx0
-_mxpos:
+    bit 7, a
+    jr nz, _mxneg
     ld a, (car_x)
     add b
+    ld (car_x), a
+    jr _mx0
+_mxneg:
+    ld a, (car_x)
+    sub b
     ld (car_x), a
 _mx0:
     ld hl, #dir_dy
