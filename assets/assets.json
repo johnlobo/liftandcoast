@@ -17,12 +17,12 @@
       ]
     },
     {
-      "_comment": "Car in 8 directions, drawn by scripts/gen_car.py.",
+      "_comment": "Four teams, 8 directions each, drawn by scripts/gen_car.py.",
       "source": "src/car.png",
       "width": 8,
       "height": 16,
       "symbol": "game_car_sprites",
-      "tiles": ["car_n", "car_ne", "car_e", "car_se", "car_s", "car_sw", "car_w", "car_nw"]
+      "tiles": ["car0_n", "car0_ne", "car0_e", "car0_se", "car0_s", "car0_sw", "car0_w", "car0_nw", "car1_n", "car1_ne", "car1_e", "car1_se", "car1_s", "car1_sw", "car1_w", "car1_nw", "car2_n", "car2_ne", "car2_e", "car2_se", "car2_s", "car2_sw", "car2_w", "car2_nw", "car3_n", "car3_ne", "car3_e", "car3_se", "car3_s", "car3_sw", "car3_w", "car3_nw"]
     },
     {
       "_comment": "Background tiles; symbol labels the start of the complete tileset.",

@@ -1,8 +1,8 @@
 # LIFT AND COAST
 
 Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
-Un coche autónomo da vueltas a un circuito: 8 waypoints (uno por curva), gira en 8 direcciones y
-levanta el pie antes de cada waypoint.
+Cuatro coches autónomos dan vueltas a un circuito: 8 waypoints (uno por curva), giran en 8 direcciones,
+levantan el pie antes de cada waypoint y no alcanzan al coche que llevan delante.
 
 ```sh
 glasnost build      # compila a build/ (LIFTANDC.BIN, .CDT y .DSK)

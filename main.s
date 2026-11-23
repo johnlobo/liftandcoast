@@ -4,23 +4,20 @@
 
 .area _DATA
 
-;; Position in 8.8 fixed point; car_x and car_y are the integer parts, in bytes
-;; and lines.
-car_x_frac:: .db 0
-car_x::     .db CAR_START_X
-car_y_frac:: .db 0
-car_y::     .db CAR_START_Y
-car_dir::   .db CAR_START_DIR
-car_speed:: .db MIN_SPEED
-prev_x::    .db CAR_START_X      ;; where the car is drawn on screen
-prev_y::    .db CAR_START_Y
-drawn_dir:: .db CAR_START_DIR
-wp_idx::    .db CAR_START_WP
+;; On the grid: a slow car leads, so the others catch it and follow.
+cars::
+    CAR 70, 120, 4, 3, 6, 0
+    CAR 70, 60, 4, 4, 6, 1
+    CAR 52, 14, 2, 4, 5, 2
+    CAR 49, 60, 0, 4, 4, 3
 
-ax:     .db 0                    ;; |target x - car_x|, bytes
-ay:     .db 0                    ;; |target y - car_y|, lines
+ax:     .db 0                    ;; |target x - car x|, bytes
+ay:     .db 0                    ;; |target y - car y|, lines
 sign_x: .db 0                    ;; 1 when the target is to the left
 sign_y: .db 0                    ;; 1 when the target is above
+gap_min: .db 0                   ;; gap below which the car follows
+limit:  .db 0                    ;; top speed for this frame: corner, car very close
+pace:   .db 0                    ;; cruising speed for this frame
 
 .area _CODE
 
@@ -62,10 +59,28 @@ _main::
 
 loop:
     call fwk_system_wait_frame
-    call car_draw                ;; first, while the beam is in vertical blanking
-    call car_drive
-    call car_move
+    ld hl, #car_draw             ;; first, while the beam is in vertical blanking
+    call cars_each
+    ld hl, #car_drive
+    call cars_each
+    ld hl, #car_move
+    call cars_each
     jr loop
+
+;; Call HL with IX on every car. The routine may modify AF,BC,DE,HL,IY.
+cars_each:
+    ld (_ce_call + 1), hl
+    ld ix, #cars
+    ld b, #CAR_COUNT
+_ce_next:
+    push bc
+_ce_call:
+    call 0                       ;; address written above
+    ld de, #CAR_SIZE
+    add ix, de
+    pop bc
+    djnz _ce_next
+    ret
 
 ;; Paint every asphalt rectangle. Modified: AF,BC,DE,HL
 track_draw:
@@ -94,22 +109,15 @@ _td_rect:
     pop hl
     jr _td_rect
 
-;; Erase the car at its drawn position and draw it at the current one. The
-;; sprites are opaque and the car never leaves the asphalt.
-;; Modified: AF,BC,DE,HL
+;; Draw the car of IX and wipe only the edges it uncovers, so it is never missing
+;; from the screen. The sprites are opaque and cars never leave the asphalt nor
+;; overlap. Modified: AF,BC,DE,HL
 car_draw:
-    ld hl, (prev_x)              ;; L = x, H = y
+    ld l, CAR_X(ix)
+    ld h, CAR_Y(ix)
     call car_ptr
-    ld a, #ASPHALT_BYTE
-    call cpct_drawSolidBox_asm
-    ld a, (car_x)
-    ld l, a
-    ld a, (car_y)
-    ld h, a
-    ld (prev_x), hl
-    call car_ptr
-    ld a, (car_dir)
-    ld (drawn_dir), a
+    ld a, CAR_DIR(ix)
+    ld CAR_DRAWN_DIR(ix), a
     ld l, a
     ld h, #0
     add hl, hl                   ;; * 64, the bytes of a sprite (CAR_W * CAR_H)
@@ -119,37 +127,85 @@ car_draw:
     add hl, hl
     add hl, hl
     push de
-    ld de, #game_car_sprites
+    ld e, CAR_SPRITES(ix)
+    ld d, CAR_SPRITES+1(ix)
     add hl, de
     pop de
-    jp cpct_drawSprite_asm
+    ld bc, #(CAR_H * 256 + CAR_W)
+    call cpct_drawSprite_asm
 
-;; In: L = x, H = y. Out: DE = screen address, B = height, C = width.
-;; Modified: AF,BC,DE,HL
+    ;; Column uncovered by a move of 1 byte
+    ld a, CAR_X(ix)
+    sub CAR_PREV_X(ix)
+    jr z, _cw_rows
+    ld l, CAR_PREV_X(ix)
+    jp p, _cw_column             ;; moved right: the old first column
+    ld a, l
+    add a, #(CAR_W - 1)
+    ld l, a
+_cw_column:
+    ld h, CAR_PREV_Y(ix)
+    ld bc, #(CAR_H * 256 + 1)
+    call wipe
+
+    ;; Rows uncovered by a move of 1 or 2 lines
+_cw_rows:
+    ld a, CAR_Y(ix)
+    sub CAR_PREV_Y(ix)
+    jr z, _cw_done
+    ld h, CAR_PREV_Y(ix)
+    jp p, _cw_row                ;; moved down: the old first rows
+    neg
+    ld b, a
+    ld a, h
+    add a, #CAR_H
+    sub b
+    ld h, a
+    ld a, b
+_cw_row:
+    ld b, a
+    ld c, #CAR_W
+    ld l, CAR_PREV_X(ix)
+    call wipe
+_cw_done:
+    ld a, CAR_X(ix)
+    ld CAR_PREV_X(ix), a
+    ld a, CAR_Y(ix)
+    ld CAR_PREV_Y(ix), a
+    ret
+
+;; Asphalt box. In: L = x, H = y, B = height, C = width. Modified: AF,BC,DE,HL
+wipe:
+    push bc
+    call car_ptr
+    pop bc
+    ld a, #ASPHALT_BYTE
+    jp cpct_drawSolidBox_asm
+
+;; In: L = x, H = y. Out: DE = screen address. Modified: AF,C,HL
 car_ptr:
     ld c, l
     ld l, h
     ld h, #0
     call fwk_video_get_ptr
     ex de, hl
-    ld bc, #(CAR_H * 256 + CAR_W)
     ret
 
-;; Steer towards the current waypoint and set the speed (lift and coast).
-;; Modified: AF,BC,DE,HL
+;; Steer the car of IX towards its waypoint and set its speed (lift and coast).
+;; Modified: AF,BC,DE,HL,IY
 car_drive:
-    ld a, (wp_idx)
+    ld a, CAR_WP(ix)
     ld hl, #wp_x
     call table_get
-    ld hl, #car_x
+    ld e, CAR_X(ix)
     call axis_distance
     ld (ax), a
     ld a, c
     ld (sign_x), a
-    ld a, (wp_idx)
+    ld a, CAR_WP(ix)
     ld hl, #wp_y
     call table_get
-    ld hl, #car_y
+    ld e, CAR_Y(ix)
     call axis_distance
     ld (ay), a
     ld a, c
@@ -168,45 +224,124 @@ car_drive:
 _cd_far:
     ld a, #DIST_MAX
 _cd_dist:
+    ld CAR_DIST(ix), a
     cp #TURN_DIST
     jr nc, _cd_speed
-    ld a, (wp_idx)
+    ld a, CAR_WP(ix)
     inc a
     cp #WP_COUNT
     jr c, _cd_store_wp
     xor a
 _cd_store_wp:
-    ld (wp_idx), a
+    ld CAR_WP(ix), a
+    ld CAR_DIST(ix), #DIST_MAX
     ret                          ;; same course this frame, new target next one
 
 _cd_speed:
     cp #LIFT_DIST
-    ld hl, #car_speed
+    ld a, #MIN_SPEED
+    jr c, _cd_limit
+    ld a, #DIST_MAX
+_cd_limit:
+    ld (limit), a
+    ld a, CAR_MAX(ix)
+    ld (pace), a
+    call traffic
+    ld a, (pace)
+    ld CAR_PACE(ix), a
+    ld hl, #limit
+    cp (hl)
+    jr c, _cd_target
     ld a, (hl)
+_cd_target:
+    cp CAR_SPEED(ix)
+    jr z, _cd_steer
     jr c, _cd_lift
-    cp #MAX_SPEED
-    jr nc, _cd_steer
-    inc (hl)
+    inc CAR_SPEED(ix)
     jr _cd_steer
 _cd_lift:
-    cp #(MIN_SPEED + 1)
-    jr c, _cd_steer
-    dec (hl)
+    dec CAR_SPEED(ix)
 
 _cd_steer:
     call wanted_dir
-    ld hl, #car_dir
-    sub (hl)
-    and #DIR_MASK                       ;; eighths of a turn clockwise
+    sub CAR_DIR(ix)
+    and #DIR_MASK                ;; eighths of a turn clockwise
     ret z
     cp #DIR_LEFT_FROM
-    ld a, (hl)
+    ld a, CAR_DIR(ix)
     jr c, _cd_right
     sub #2
 _cd_right:
     inc a
     and #DIR_MASK
-    ld (hl), a
+    ld CAR_DIR(ix), a
+    ret
+
+;; Lower pace, and limit when very close, to those of the cars ahead of IX.
+;; Modified: AF,BC,DE,HL,IY
+traffic:
+    ld a, CAR_FOLLOW(ix)
+    ld (gap_min), a
+    ld CAR_FOLLOW(ix), #FOLLOW_DIST
+    ld iy, #cars
+    ld b, #CAR_COUNT
+_tr_car:
+    push bc
+    ;; Ahead when it drives to the next waypoint, or to the same one from nearer.
+    ;; The car itself is neither.
+    ld a, CAR_WP(ix)
+    cp CAR_WP(iy)
+    jr z, _tr_same
+    inc a
+    cp #WP_COUNT
+    jr c, _tr_next
+    xor a
+_tr_next:
+    cp CAR_WP(iy)
+    jr nz, _tr_skip
+    jr _tr_ahead
+_tr_same:
+    ld a, CAR_DIST(iy)
+    cp CAR_DIST(ix)
+    jr nc, _tr_skip
+_tr_ahead:
+    ld a, CAR_X(iy)
+    ld e, CAR_X(ix)
+    call axis_distance
+    add a, a
+    jr c, _tr_skip
+    add a, a                     ;; a byte is 4 lines wide
+    jr c, _tr_skip
+    ld b, a
+    ld a, CAR_Y(iy)
+    ld e, CAR_Y(ix)
+    call axis_distance
+    add a, b
+    jr c, _tr_skip
+    ld hl, #gap_min
+    cp (hl)
+    jr nc, _tr_skip
+    ld CAR_FOLLOW(ix), #RELEASE_DIST
+    ld c, a                      ;; gap
+    ld a, (pace)
+    cp CAR_PACE(iy)
+    jr c, _tr_pace_ok
+    ld a, CAR_PACE(iy)
+    ld (pace), a
+_tr_pace_ok:
+    ld a, c
+    cp #CLOSE_DIST
+    jr nc, _tr_skip
+    ld a, (limit)
+    cp CAR_SPEED(iy)
+    jr c, _tr_skip
+    ld a, CAR_SPEED(iy)
+    ld (limit), a
+_tr_skip:
+    ld de, #CAR_SIZE
+    add iy, de
+    pop bc
+    djnz _tr_car
     ret
 
 ;; Out: A = direction (0..7) closest to the target. Modified: AF,BC,DE,HL
@@ -255,46 +390,52 @@ table_get:
     ld a, (hl)
     ret
 
-;; In: A = target, HL -> position. Out: A = |target - position|,
+;; In: A = target, E = position. Out: A = |target - position|,
 ;; C = 1 when the target is the smaller one. Unsigned, so any distance is valid.
 axis_distance:
     ld c, #0
-    sub (hl)
+    sub e
     ret nc
     neg
     inc c
     ret
 
-;; Move car_speed steps along car_dir; car_speed must not be 0 (MIN_SPEED >= 1). Modified: AF,BC,DE,HL
+;; Move the car of IX CAR_SPEED steps along CAR_DIR; CAR_SPEED must not be 0
+;; (MIN_SPEED >= 1). Modified: AF,BC,DE,HL
 car_move:
     ld hl, #vel_x
-    ld de, #car_x_frac
-    call axis_move
+    call velocity
+    ld l, CAR_X_FRAC(ix)
+    ld h, CAR_X(ix)
+    call advance
+    ld CAR_X_FRAC(ix), l
+    ld CAR_X(ix), h
     ld hl, #vel_y
-    ld de, #car_y_frac
-;; In: HL = velocity table, DE -> 8.8 position. Modified: AF,BC,DE,HL
-axis_move:
-    push de
-    ld a, (car_dir)
+    call velocity
+    ld l, CAR_Y_FRAC(ix)
+    ld h, CAR_Y(ix)
+    call advance
+    ld CAR_Y_FRAC(ix), l
+    ld CAR_Y(ix), h
+    ret
+
+;; In: HL = velocity table. Out: BC = entry of CAR_DIR. Modified: AF,DE,HL
+velocity:
+    ld a, CAR_DIR(ix)
     add a, a
     ld e, a
     ld d, #0
     add hl, de
     ld c, (hl)
     inc hl
-    ld b, (hl)                   ;; BC = velocity
-    pop hl
-    ld e, (hl)
-    inc hl
-    ld d, (hl)                   ;; DE = position, HL -> its high byte
-    ex de, hl
-    ld a, (car_speed)
-_am_step:
+    ld b, (hl)
+    ret
+
+;; In: HL = position, BC = velocity. Out: HL moved. Modified: AF
+advance:
+    ld a, CAR_SPEED(ix)
+_ad_step:
     add hl, bc
     dec a
-    jr nz, _am_step
-    ex de, hl
-    ld (hl), d
-    dec hl
-    ld (hl), e
+    jr nz, _ad_step
     ret

@@ -83,7 +83,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 ;; --- Lift and Coast -------------------------------------------------------
 
 .globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
-.globl car_x, car_x_frac, car_y, car_y_frac, car_dir, car_speed, prev_x, prev_y, drawn_dir, wp_idx, wp_x, wp_y, track_rects, vel_x, vel_y
+.globl cars, wp_x, wp_y, vel_x, vel_y, track_rects
 
 ;; Solid Mode 0 bytes of the pens in assets/palette.json.
 GRASS_BYTE   = 0x00              ;; pen 0, black
@@ -98,10 +98,32 @@ TRACK_END = 0                    ;; a first byte of 0 ends the table
 
 CAR_W = 4                        ;; bytes
 CAR_H = 16                       ;; lines
-CAR_START_X = 70
-CAR_START_Y = 60
-CAR_START_DIR = 4                ;; S; directions run clockwise, 0 = N
-CAR_START_WP = 6                 ;; waypoint ahead of the start
+;; Car record, one per car in the table cars. Position is 8.8: X and Y are the
+;; integer parts. PREV_X, PREV_Y and DRAWN_DIR are what is on screen.
+CAR_X_FRAC = 0
+CAR_X = 1
+CAR_Y_FRAC = 2
+CAR_Y = 3
+CAR_DIR = 4
+CAR_SPEED = 5
+CAR_MAX = 6                      ;; top speed of this car
+CAR_WP = 7                       ;; waypoint it drives to
+CAR_DIST = 8                     ;; distance to it, in lines, saturated
+CAR_PREV_X = 9
+CAR_PREV_Y = 10
+CAR_DRAWN_DIR = 11
+CAR_SPRITES = 12                 ;; pointer to its 8 sprites
+CAR_FOLLOW = 14                  ;; FOLLOW_DIST, or RELEASE_DIST while following
+CAR_PACE = 15                    ;; cruising speed: its top one, or that of the car ahead
+CAR_SIZE = 16
+CAR_COUNT = 4
+CAR_SPRITE_SET = 512             ;; 8 sprites of CAR_W * CAR_H bytes
+
+.macro CAR x, y, dir, max, wp, team
+    .db 0, x, 0, y, dir, MIN_SPEED, max, wp, DIST_MAX, x, y, dir
+    .dw game_car_sprites + CAR_SPRITE_SET * team
+    .db FOLLOW_DIST, max
+.endm
 
 WP_COUNT = 8
 
@@ -113,12 +135,19 @@ VEL_X      = 32
 VEL_Y_DIAG = 91
 VEL_X_DIAG = 23
 
-;; Speeds are steps per frame (MAX_SPEED 4 = 2 lines). Distances are in lines,
+;; Speeds are steps per frame (4 = 2 lines; more would break car_draw, which
+;; erases what a car uncovers by moving up to 1 byte and 2 lines). Distances are in lines,
 ;; 4*|dx|+|dy|: the car lifts inside LIFT_DIST of a waypoint and reaches it inside
 ;; TURN_DIST. At MIN_SPEED it moves 1 line, so it cannot jump over a waypoint.
-MAX_SPEED = 4
 MIN_SPEED = 2
 LIFT_DIST = 24
+;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
+;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
+;; or the speed flickers). It slows with the car ahead only inside CLOSE_DIST, so
+;; that a lift for a corner does not ripple back through the queue.
+FOLLOW_DIST = 52
+RELEASE_DIST = 68
+CLOSE_DIST = 36
 TURN_DIST = 5                    ;; reached when the distance is below this
 
 PALETTE_SIZE = 16
