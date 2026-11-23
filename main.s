@@ -26,7 +26,7 @@ dir_dx:: .db 0, 1, 1, 1, 0, -1, -1, -1
 dir_dy:: .db -1, -1, 0, 1, 1, 1, 0, -1
 
 ;; ---- Constants ----
-MAX_SPEED   = 3
+MAX_SPEED   = 6
 ACCEL       = 1
 FRICTION    = 1
 TURN_CLOSE  = 2          ; waypoint considered reached within this distance (sum of abs)
@@ -344,7 +344,7 @@ render:
     ex de, hl
     ld b, #4
     ld c, #4
-    ld a, #0xFF
+    ld a, #0xAA
     call cpct_drawSolidBox_asm
 
     jp loop
