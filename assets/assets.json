@@ -17,6 +17,14 @@
       ]
     },
     {
+      "_comment": "Car in 8 directions, drawn by scripts/gen_car.py.",
+      "source": "src/car.png",
+      "width": 8,
+      "height": 16,
+      "symbol": "game_car_sprites",
+      "tiles": ["car_n", "car_ne", "car_e", "car_se", "car_s", "car_sw", "car_w", "car_nw"]
+    },
+    {
       "_comment": "Background tiles; symbol labels the start of the complete tileset.",
       "source": "src/tiles.png",
       "width": 8,

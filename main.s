@@ -14,6 +14,7 @@ car_dir::   .db CAR_START_DIR
 car_speed:: .db MIN_SPEED
 prev_x::    .db CAR_START_X      ;; where the car is drawn on screen
 prev_y::    .db CAR_START_Y
+drawn_dir:: .db CAR_START_DIR
 wp_idx::    .db CAR_START_WP
 
 ax:     .db 0                    ;; |target x - car_x|, bytes
@@ -23,9 +24,10 @@ sign_y: .db 0                    ;; 1 when the target is above
 
 .area _CODE
 
-;; Clockwise lap. Cars must stay on the asphalt driving between these points.
-wp_x:: .db 40, 60, 60, 60, 40, 15, 15, 15
-wp_y:: .db 28, 28, 100, 168, 168, 168, 100, 28
+;; Clockwise lap: one waypoint per corner, since the car lifts at every one. It must
+;; stay on the asphalt driving between these points.
+wp_x:: .db 60, 60, 15, 15
+wp_y:: .db 26, 158, 158, 26
 
 ;; 8.8 displacement of one speed step, per direction: N, NE, E, SE, S, SW, W, NW
 vel_x:: .dw 0, VEL_X_DIAG, VEL_X, VEL_X_DIAG, 0, -VEL_X_DIAG, -VEL_X, -VEL_X_DIAG
@@ -59,30 +61,46 @@ loop:
     call car_move
     jr loop
 
-;; Erase the car at its drawn position and draw it at the current one.
-;; The car never leaves the asphalt, so asphalt is what lies under it.
+;; Erase the car at its drawn position and draw it at the current one. The
+;; sprites are opaque and the car never leaves the asphalt.
 ;; Modified: AF,BC,DE,HL
 car_draw:
     ld hl, (prev_x)              ;; L = x, H = y
+    call car_ptr
     ld a, #ASPHALT_BYTE
-    call car_box
+    call cpct_drawSolidBox_asm
     ld a, (car_x)
     ld l, a
     ld a, (car_y)
     ld h, a
     ld (prev_x), hl
-    ld a, #CAR_BYTE
-;; In: L = x, H = y, A = fill byte
-car_box:
-    push af
+    call car_ptr
+    ld a, (car_dir)
+    ld (drawn_dir), a
+    ld l, a
+    ld h, #0
+    add hl, hl                   ;; * 64, the bytes of a sprite (CAR_W * CAR_H)
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    push de
+    ld de, #game_car_sprites
+    add hl, de
+    pop de
+    jp cpct_drawSprite_asm
+
+;; In: L = x, H = y. Out: DE = screen address, B = height, C = width.
+;; Modified: AF,BC,DE,HL
+car_ptr:
     ld c, l
     ld l, h
     ld h, #0
     call fwk_video_get_ptr
     ex de, hl
     ld bc, #(CAR_H * 256 + CAR_W)
-    pop af
-    jp cpct_drawSolidBox_asm
+    ret
 
 ;; Steer towards the current waypoint and set the speed (lift and coast).
 ;; Modified: AF,BC,DE,HL

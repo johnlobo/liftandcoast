@@ -82,13 +82,12 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 
 ;; --- Lift and Coast -------------------------------------------------------
 
-.globl cpct_drawSolidBox_asm
-.globl car_x, car_x_frac, car_y, car_y_frac, car_dir, car_speed, prev_x, prev_y, wp_idx, wp_x, wp_y, vel_x, vel_y
+.globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
+.globl car_x, car_x_frac, car_y, car_y_frac, car_dir, car_speed, prev_x, prev_y, drawn_dir, wp_idx, wp_x, wp_y, vel_x, vel_y
 
 ;; Solid Mode 0 bytes of the pens in assets/palette.json.
 GRASS_BYTE   = 0x00              ;; pen 0, black
 ASPHALT_BYTE = 0x0C              ;; pen 2, white
-CAR_BYTE     = 0xCC              ;; pen 3, red
 
 ;; Track and infield rectangles: x and width in bytes (width <= 64, the limit of
 ;; cpct_drawSolidBox_asm), y and height in lines.
@@ -97,18 +96,18 @@ TRACK_Y = 20
 TRACK_W = 60
 TRACK_H = 160
 INFIELD_X = 25
-INFIELD_Y = 40
+INFIELD_Y = 48
 INFIELD_W = 30
-INFIELD_H = 120
+INFIELD_H = 104
 
 CAR_W = 4                        ;; bytes
-CAR_H = 4                        ;; lines
+CAR_H = 16                       ;; lines
 CAR_START_X = 60
 CAR_START_Y = 100
 CAR_START_DIR = 4                ;; S; directions run clockwise, 0 = N
-CAR_START_WP = 3                 ;; waypoint ahead of the start
+CAR_START_WP = 1                 ;; waypoint ahead of the start
 
-WP_COUNT = 8
+WP_COUNT = 4
 
 ;; On screen a byte is as wide as 4 lines are tall, so one step is worth the same
 ;; distance in every direction: x is y / 4 and diagonals by about 0.707 (within 2%).

@@ -23,10 +23,11 @@ FRAMES = int(os.environ.get("LAP_FRAMES", 1500))
 CONST = {k: int(v, 0) for k, v in re.findall(
     r"^([A-Z_]+) *= *(0x[0-9A-Fa-f]+|\d+)", (PROJECT / "common.inc").read_text(), re.M)}
 WAYPOINTS = CONST["WP_COUNT"]
-ASPHALT, CAR = CONST["ASPHALT_BYTE"], CONST["CAR_BYTE"]
+ASPHALT = CONST["ASPHALT_BYTE"]
 CAR_W, CAR_H = CONST["CAR_W"], CONST["CAR_H"]
 # Closest the car must get to a waypoint before heading for the next one.
 TURN_LIMIT = 4
+CAPTURES = 400                                  # frames checked on screen, a whole lap
 X_LINES = 4                                     # a byte is as wide as 4 lines are tall
 
 
@@ -37,9 +38,9 @@ def asphalt(x, y):
     return inside("TRACK") and not inside("INFIELD")
 
 
-def screen_byte(x, y, car):
+def screen_byte(x, y, car, sprite):
     if car[0] <= x < car[0] + CAR_W and car[1] <= y < car[1] + CAR_H:
-        return CAR
+        return sprite[(y - car[1]) * CAR_W + x - car[0]]
     return ASPHALT if asphalt(x, y) else 0
 
 
@@ -55,14 +56,24 @@ class Circuit(unittest.TestCase):
             emu.run(600)
             cls.trace = []
             cls.motion = []
-            for _ in range(FRAMES):
+            cls.frames = []                              # (drawn direction, body pixels on screen)
+            for n in range(FRAMES):
                 emu.run(1)
                 cls.trace.append((emu.read("car_x")[0], emu.read("car_y")[0],
                                   emu.read("wp_idx")[0]))
                 fx, x, fy, y = emu.read("car_x_frac", 4)
                 cls.motion.append((x * 256 + fx, y * 256 + fy,
                                    emu.read("car_dir")[0], emu.read("car_speed")[0]))
+                if n < CAPTURES:
+                    rgba = base64.b64decode(emu.capture()["data_base64"])
+                    pixels = zip(rgba[::4], rgba[1::4], rgba[2::4])
+                    reds = sum(r > 200 and g < 60 and b < 60 for r, g, b in pixels)
+                    cls.frames.append((emu.read("drawn_dir")[0], reds))
             # prev_x/prev_y: where the car is drawn (the logic is one step ahead).
+            size = CAR_W * CAR_H
+            cls.drawn_dir = emu.read("drawn_dir")[0]
+            art = emu.read("game_car_sprites", 8 * size)
+            cls.sprites = [art[i * size:(i + 1) * size] for i in range(8)]
             cls.car = tuple(emu.read("prev_x", 2))
             words = emu.read("vel_x", 32)               # vel_y follows vel_x
             words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 32, 2)]
@@ -121,9 +132,33 @@ class Circuit(unittest.TestCase):
         self.assertLess(min(speeds), max(speeds), "the car never lifts")
         self.assertEqual((min(speeds), max(speeds)), (CONST["MIN_SPEED"], CONST["MAX_SPEED"]))
 
+    def test_sprite_follows_direction_and_never_flickers(self):
+        # Pixels of the body pen (4: bits 5 and 4) on the raster the beam really
+        # showed: a car caught half erased would show fewer.
+        body = [sum((b & 0xAA) == 0x20 for b in s) + sum((b & 0x55) == 0x10 for b in s)
+                for s in self.sprites]
+        self.assertEqual(len(set(self.sprites)), 8)
+        self.assertTrue(all(body), body)
+        scale = max(r for _, r in self.frames) / max(body[d] for d, _ in self.frames)
+        for (before, _), (now, reds) in zip(self.frames, self.frames[1:]):
+            self.assertIn(reds / scale, (body[before], body[now]))
+        self.assertTrue({0, 2, 4, 6} <= {d for d, _ in self.frames})
+
+    def test_car_lifts_only_for_corners(self):
+        # Speed may drop only with a corner of the lap ahead (x and y of the
+        # neighbouring waypoints both change), never in the middle of a straight.
+        wx, wy = self.wp[:WAYPOINTS], self.wp[WAYPOINTS:]
+        lifts = {wp for (*_, s0), (*_, s1), (*_, wp) in
+                 zip(self.motion, self.motion[1:], self.trace[1:]) if s1 < s0}
+        self.assertTrue(lifts)
+        for i in lifts:
+            before, after = i - 1, (i + 1) % WAYPOINTS
+            self.assertTrue(wx[before] != wx[after] and wy[before] != wy[after],
+                            f"lifts at waypoint {i}, on a straight")
+
     def test_screen_is_track_plus_one_car_without_trails(self):
         bad = [(x, y, hex(row[x])) for y, row in enumerate(self.screen) for x in range(80)
-               if row[x] != screen_byte(x, y, self.car)]
+               if row[x] != screen_byte(x, y, self.car, self.sprites[self.drawn_dir])]
         self.assertEqual(bad[:5], [])
 
 
