@@ -7,6 +7,7 @@ BLUEPIXEL_HEADLESS, BLUEPIXEL_ROMS.
 """
 import base64
 import os
+import random
 import re
 import sys
 import unittest
@@ -20,7 +21,7 @@ HEADLESS = Path(os.environ.get("BLUEPIXEL_HEADLESS", PIXEL / "build/bluepixel-he
 ROMS = Path(os.environ.get("BLUEPIXEL_ROMS", PIXEL / "web/roms"))
 sys.path.insert(0, str(GLASNOST / "tools/glasnost"))
 
-FRAMES = int(os.environ.get("LAP_FRAMES", 2400))
+FRAMES = int(os.environ.get("LAP_FRAMES", 4000))
 CAPTURES = 1000                                 # frames checked on screen, over a lap
 CONST = {k: int(v, 0) for k, v in re.findall(
     r"^([A-Z_]+) *= *(0x[0-9A-Fa-f]+|\d+)", (PROJECT / "common.inc").read_text(), re.M)}
@@ -35,8 +36,8 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT"):
-            setattr(self, name.lower(), raw[CONST["CAR_" + name]])
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM"):
+            setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fx = self.x * 256 + raw[CONST["CAR_X_FRAC"]]
         self.fy = self.y * 256 + raw[CONST["CAR_Y_FRAC"]]
 
@@ -92,6 +93,41 @@ class Circuit(unittest.TestCase):
             cls.wp_dir = emu.read("wp_dir", WAYPOINTS)
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
             cls.last = cars()
+            saved = emu.save()
+            address = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)",
+                                    (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
+            def poke(car, **fields):
+                for name, value in fields.items():
+                    emu.write(address + car * SIZE + CONST["CAR_" + name], value)
+            # Random base speeds: overlaps and asphalt exits, checked by one test.
+            rng, cls.random_runs = random.Random(1), []
+            grids = [[6, 2, 6, 2]] + [[rng.randint(2, 6) for _ in range(CARS)] for _ in range(4)]
+            for tops in grids:
+                emu.restore(saved)
+                for c, top in enumerate(tops):
+                    poke(c, MAX=top)
+                run = []
+                for _ in range(1500):
+                    emu.run(1)
+                    run.append(cars())
+                cls.random_runs.append((tops, run))
+            # Worst case for the beam: three abreast on the top straight, and one behind.
+            emu.restore(saved)
+            for car in cars():                          # wipe the drawings left behind
+                for y in range(car.prev_y, car.prev_y + H):
+                    for x in range(car.prev_x, car.prev_x + W):
+                        emu.write(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80 + x, ASPHALT)
+            for c, (x, lane) in enumerate(((58, 0), (58, 1), (58, 2), (44, 1))):
+                y = cls.wp[5 + lane * WAYPOINTS][1]
+                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=2, DRAWN_DIR=2, WP=5, LANE=lane * WAYPOINTS,
+                     SHIFT=0, SPEED=3, MAX=3)
+            cls.abreast = []
+            for _ in range(12):
+                emu.run(1)
+                rgba = base64.b64decode(emu.capture()["data_base64"])
+                counts = Counter(memoryview(rgba).cast("I").tolist())
+                cls.abreast.append((cars(), [counts[int.from_bytes(bytes(c) + b"\xff", "little")]
+                                             for c in BODY_RGB]))
 
     def test_track_rectangles_fit_the_screen_and_three_cars(self):
         for x, y, w, h in self.rects:
@@ -126,19 +162,33 @@ class Circuit(unittest.TestCase):
                     self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H,
                                      f"frame {n}: cars {j} and {i} at {a.x},{a.y}")
 
-    def test_faster_cars_overtake_and_lap_the_slow_ones(self):
-        laps = [sum(a.wp != b.wp for a, b in zip(t, t[1:])) for _, t in self.each()]
-        top = [t[0].max for _, t in self.each()]
-        self.assertGreater(len(set(top)), 2)
-        self.assertGreaterEqual(laps[top.index(max(top))], laps[top.index(min(top))] + 4, laps)
-        changes = [sum(a.lane != b.lane for a, b in zip(t, t[1:])) for _, t in self.each()]
-        self.assertEqual([c > 0 for c, m in zip(changes, top) if m == min(top)], [False] * top.count(min(top)))
-        self.assertTrue(all(c > 0 for c, m in zip(changes, top) if m > min(top)), changes)
+    def test_cars_overtake_each_other_again_and_again(self):
+        # A pass is a change of order on the road that lasts 50 frames between cars
+        # less than 2 corners apart.
+        key, lap = [], [0] * CARS
+        for k, f in enumerate(self.trace):
+            for c in range(CARS):
+                lap[c] += (f[c].wp - self.trace[k - 1][c].wp) % WAYPOINTS if k else f[c].wp
+            key.append([lap[c] * 1000 - f[c].dist for c in range(CARS)])
+        passed, full = [0] * CARS, WAYPOINTS * 1000
+        for i in range(CARS):
+            for j in range(i):
+                order, pending = None, 0
+                for k in key:
+                    ahead = (k[i] - k[j]) % full
+                    now = 0 < ahead < full // 2
+                    pending = pending + 1 if now != order else 0
+                    if pending > 50:
+                        if order is not None and min(ahead, full - ahead) < 2000:
+                            passed[i if now else j] += 1
+                        order = now
+        self.assertGreaterEqual(sum(passed), 10, passed)
+        self.assertTrue(all(passed), passed)
 
     def test_lanes_run_from_right_to_left_of_travel(self):
         sides = {0: (-1, 0), 2: (0, -1), 4: (1, 0), 6: (0, 1)}      # towards the left
         for i, d in enumerate(self.wp_dir):
-            for lane in (0, 1):
+            for lane in (0, 1):      # right to middle, middle to left
                 (x0, y0), (x1, y1) = (self.wp[i + WAYPOINTS * k] for k in (lane, lane + 1))
                 sx, sy = sides[d]
                 self.assertGreaterEqual((x1 - x0) * sx, W + 1 if sx else 0, f"waypoint {i}")
@@ -160,6 +210,7 @@ class Circuit(unittest.TestCase):
             for a, b in zip(t, t[1:]):
                 if a.lane != b.lane:
                     self.assertGreaterEqual(b.dist, CONST["PASS_DIST"], f"car {c}")
+                    self.assertGreaterEqual(b.frm - b.dist, CONST["LEAVE_DIST"], f"car {c}")
 
     def test_speed_does_not_stutter(self):
         # Outside corners, at most one dip of the speed per straight.
@@ -172,6 +223,23 @@ class Circuit(unittest.TestCase):
                     down = False
             corners = sum(a.wp != b.wp for a, b in zip(t, t[1:]))
             self.assertLessEqual(dips, 2 * corners + 2, f"car {c}")
+
+    def test_random_top_speeds_never_overlap_nor_leave_the_asphalt(self):
+        for tops, run in self.random_runs:
+            for n, frame in enumerate(run):
+                for i, a in enumerate(frame):
+                    for b in frame[:i]:
+                        self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"{tops} frame {n}")
+                    for cx, cy in ((a.x, a.y), (a.x + W - 1, a.y), (a.x, a.y + H - 1), (a.x + W - 1, a.y + H - 1)):
+                        self.assertTrue(self.on_track(cx, cy), f"{tops} frame {n}")
+
+    def test_four_cars_on_the_top_straight_beat_the_beam(self):
+        for n, (frame, reds) in enumerate(self.abreast[2:]):
+            for c, car in enumerate(frame):
+                body = sum(mode0_pens(b).count(BODY_PENS[c]) for b in self.sprites[c][car.drawn_dir])
+                scale = max(r[c] for r in self.raster) / max(
+                    sum(mode0_pens(b).count(BODY_PENS[c]) for b in s) for s in self.sprites[c])
+                self.assertEqual(reds[c], body * scale, f"frame {n} car {c}")
 
     def test_runs_at_50_updates_per_second(self):
         for c, t in self.each():
@@ -197,13 +265,15 @@ class Circuit(unittest.TestCase):
             for a, b in zip(t, t[1:]):
                 vx, vy = self.velocity[b.dir]
                 self.assertEqual((b.fx - a.fx, b.fy - a.fy), (vx * b.speed, vy * b.speed), f"car {c}")
-                self.assertTrue(CONST["MIN_SPEED"] <= b.speed <= b.max)
+                self.assertTrue(CONST["MIN_SPEED"] <= b.speed <= max(a.speed, b.top))
 
-    def test_lone_car_lifts_only_for_corners(self):
-        # Car 0 is the slow leader: nobody ahead, so it may only lift near a corner.
-        for a, b in zip([f[0] for f in self.trace], [f[0] for f in self.trace][1:]):
-            if b.speed < a.speed:
-                self.assertLess(b.dist, CONST["LIFT_DIST"])
+    def test_cars_with_nobody_near_lift_only_for_corners(self):
+        for k, (f, g) in enumerate(zip(self.trace, self.trace[1:])):
+            for c, (a, b) in enumerate(zip(f, g)):
+                alone = all(X_LINES * abs(o.x - b.x) + abs(o.y - b.y) > 160
+                            for n, o in enumerate(g) if n != c)
+                if alone and b.speed < a.speed and a.speed <= b.top:
+                    self.assertLess(b.dist, CONST["LIFT_DIST"], f"frame {k} car {c}")
         for a, b in zip(self.wp_dir, self.wp_dir[1:]):
             self.assertIn((b - a) % 8, (2, 6), "a waypoint is on a straight")
 

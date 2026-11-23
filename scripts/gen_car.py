@@ -23,8 +23,8 @@ TEAMS = [(4, 3), (12, 14), (10, 11), (6, 9)]              # (body, wing)
 PARTS = [
     (BLACK, -4, -4, 4, -1), (BLACK, -4, 2, 4, 5),         # wheels
     (BODY, -2, -5, 2, 5),                                 # body
-    (WING, -4, -6, 4, -4), (WING, -4, 5, 4, 6),           # wings
-    (WHITE, -2, 0, 2, 2),                                 # helmet
+    (WHITE, -4, -6, 4, -4), (WING, -4, 5, 4, 6),          # front wing, white: the nose; rear wing
+    (BLACK, -2, 0, 2, 2),                                 # helmet
 ]
 
 

@@ -7,10 +7,10 @@
 ;; Starting grid. Cars of one lane must start FOLLOW_DIST or more apart: closer than
 ;; 24 lines they would overlap in the corners, and nothing slows a car below MIN_SPEED.
 cars::
-    CAR 67, 100, 4, 3, 6, 0
+    CAR 67, 100, 4, 4, 6, 0
     CAR 67, 56, 4, 4, 6, 1
-    CAR 55, 32, 2, 3, 5, 2
-    CAR 53, 70, 0, 5, 4, 3
+    CAR 55, 32, 2, 4, 5, 2
+    CAR 53, 70, 0, 4, 4, 3
 
 main_dir: .db 0                  ;; direction of the straight being driven
 along:    .db 0                  ;; |target - position| along it, and 1 in
@@ -21,6 +21,8 @@ try_lane: .db 0                  ;; lane being considered for overtaking
 follows:  .db 0                  ;; 1 when some car ahead sets the pace
 gap_min:  .db 0                  ;; gap below which the car follows
 limit:    .db 0                  ;; top speed for this frame: corner, car very close
+clear:    .db 0                  ;; gap another lane needs to be clear
+rand:     .db RAND_SEED
 pace:     .db 0                  ;; cruising speed for this frame
 
 .area _CODE
@@ -290,19 +292,26 @@ _cd_dist:
     inc a
     cp #WP_COUNT
     jr c, _cd_store_wp
+    call new_form                ;; a lap starts
     xor a
 _cd_store_wp:
     ld CAR_WP(ix), a
+    ld CAR_FROM(ix), #0
     jp car_drive                 ;; turn in this frame, so as not to run wide
 
 _cd_speed:
+    inc CAR_FROM(ix)
+    dec CAR_FROM(ix)
+    jr nz, _cd_lift_zone
+    ld CAR_FROM(ix), a
+_cd_lift_zone:
     cp #LIFT_DIST
     ld a, #MIN_SPEED
     jr c, _cd_limit
     ld a, #DIST_MAX
 _cd_limit:
     ld (limit), a
-    ld a, CAR_MAX(ix)
+    call top_speed
     ld (pace), a
     call traffic
     ld a, (pace)
@@ -348,14 +357,13 @@ _cd_right:
 ;; Change lane when a slower car sets the pace, the straight is long enough and a
 ;; lane next to it is clear; the right one first. Modified: AF,BC,DE,HL,IY
 overtake:
-    ld a, (follows)
-    or a
-    ret z
-    ld a, (pace)
-    cp CAR_MAX(ix)
-    ret nc                       ;; it is not slower
     ld a, CAR_DIST(ix)
     cp #PASS_DIST
+    ret c
+    ld b, a
+    ld a, CAR_FROM(ix)
+    sub b
+    cp #LEAVE_DIST
     ret c
     ld a, (cross)
     or CAR_SHIFT(ix)
@@ -363,6 +371,16 @@ overtake:
     ld a, (main_dir)
     cp CAR_DIR(ix)
     ret nz                       ;; still leaving the corner
+    ld a, #RETURN_DIST
+    ld (clear), a
+    ld a, (follows)
+    or a
+    jr z, _ov_return
+    ld a, (pace)
+    cp CAR_TOP(ix)
+    ret nc                       ;; it is not slower
+    ld a, #CLEAR_DIST
+    ld (clear), a
     ld a, CAR_LANE(ix)
     cp #LANE_RIGHT
     jr z, _ov_left
@@ -374,6 +392,17 @@ _ov_left:
     cp #LANE_LEFT
     ret z
     add a, #LANE_STEP
+    jr lane_try
+
+;; Nobody ahead and no slipstream left: drift back to the right lane, where cars
+;; meet again.
+_ov_return:
+    ld a, CAR_SLIP(ix)
+    or a
+    ret nz
+    ld a, CAR_LANE(ix)
+    sub #LANE_STEP
+    ret c
 ;; Move the car of IX to lane A, next to its own, if it is clear.
 ;; Out: carry set when it is not. Modified: AF,BC,DE,HL,IY
 lane_try:
@@ -397,7 +426,8 @@ _lt_car:
     jr nz, _lt_next
 _lt_near:
     call gap
-    cp #CLEAR_DIST
+    ld hl, #clear
+    cp (hl)
     jr nc, _lt_next
     pop bc                       ;; carry set
     ret
@@ -430,6 +460,49 @@ gap:
     ret nc
 _gap_far:
     ld a, #DIST_MAX
+    ret
+
+;; Out: A = CAR_TOP of the car of IX, updated. Counts its slipstream down.
+;; Modified: F
+top_speed:
+    ld a, CAR_MAX(ix)
+    add a, CAR_FORM(ix)
+    inc CAR_SLIP(ix)
+    dec CAR_SLIP(ix)
+    jr z, _ts_min
+    dec CAR_SLIP(ix)
+    inc a
+_ts_min:
+    cp #MIN_SPEED
+    jr nc, _ts_store
+    ld a, #MIN_SPEED
+_ts_store:
+    ld CAR_TOP(ix), a
+    ret
+
+;; Draw the form of the car of IX for a lap: -1 and 1 with odds 1/4 each.
+;; Modified: AF,B
+new_form:
+    ld a, (rand)
+    ld b, #RAND_STEPS
+_nf_step:
+    add a, a
+    jr nc, _nf_next
+    xor #RAND_TAPS
+_nf_next:
+    djnz _nf_step
+    ld (rand), a
+    ld CAR_FORM(ix), #0
+    and #3
+    ret z
+    dec a
+    jr z, _nf_slow
+    dec a
+    ret nz
+    inc CAR_FORM(ix)
+    ret
+_nf_slow:
+    dec CAR_FORM(ix)
     ret
 
 ;; Lower pace, and limit when very close, to those of the cars ahead of IX.
@@ -471,6 +544,9 @@ _tr_ahead:
     jr z, _tr_skip
 _tr_gap:
     call gap
+    cp #SLIP_DIST
+    jr nc, _tr_skip
+    ld CAR_SLIP(ix), #SLIP_TIME
     ld hl, #gap_min
     cp (hl)
     jr nc, _tr_skip

@@ -106,7 +106,7 @@ CAR_Y_FRAC = 2
 CAR_Y = 3
 CAR_DIR = 4
 CAR_SPEED = 5
-CAR_MAX = 6                      ;; top speed of this car
+CAR_MAX = 6                      ;; base top speed of this car
 CAR_WP = 7                       ;; waypoint it drives to
 CAR_DIST = 8                     ;; distance to it, in lines, saturated
 CAR_PREV_X = 9
@@ -117,14 +117,18 @@ CAR_FOLLOW = 14                  ;; FOLLOW_DIST, or RELEASE_DIST while following
 CAR_PACE = 15                    ;; cruising speed: its top one, or that of the car ahead
 CAR_LANE = 16                    ;; LANE_RIGHT to LANE_LEFT
 CAR_SHIFT = 17                   ;; 1 while changing lane (it occupies both)
-CAR_SIZE = 18
+CAR_FORM = 18                    ;; -1, 0 or 1 on top of CAR_MAX, drawn every lap
+CAR_SLIP = 19                    ;; frames of slipstream left
+CAR_TOP = 20                     ;; top speed now: CAR_MAX + CAR_FORM + slipstream
+CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not set yet
+CAR_SIZE = 22
 CAR_COUNT = 4
 CAR_SPRITE_SET = 288             ;; 8 sprites of CAR_W * CAR_H bytes
 
 .macro CAR x, y, dir, max, wp, team
     .db 0, x, 0, y, dir, MIN_SPEED, max, wp, DIST_MAX, x, y, dir
     .dw game_car_sprites + CAR_SPRITE_SET * team
-    .db FOLLOW_DIST, max, LANE_RIGHT, 0
+    .db FOLLOW_DIST, max, LANE_RIGHT, 0, 0, 0, max, 0
 .endm
 
 WP_COUNT = 8
@@ -157,7 +161,16 @@ TURN_DIST = 2                    ;; reached when the distance is below this
 ;; Overtaking: at least this long to the corner, and no car within CLEAR_DIST
 ;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
 PASS_DIST = 48
+LEAVE_DIST = 24                  ;; nor sooner than this after a corner: cars still come in
 CLEAR_DIST = 64
+RETURN_DIST = 72                ;; the same, to go back towards the right lane
+;; Nearer than SLIP_DIST behind another car in its lane a car gains 1 speed step,
+;; which lasts SLIP_TIME frames more.
+SLIP_DIST = 128
+SLIP_TIME = 150
+RAND_SEED = 0x5A
+RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
+RAND_STEPS = 3
 
 PALETTE_SIZE = 16
 DIST_MAX = 255                   ;; saturated distance in lines
