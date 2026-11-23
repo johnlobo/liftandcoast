@@ -1,331 +1,222 @@
 .module game_main
 .include "common.inc"
 .include "generated/project.inc"
-.globl cpct_drawSolidBox_asm
 
 .area _DATA
 
-car_x::     .db 60
-car_y::     .db 100
-car_dir::   .db 0
-car_speed:: .db 0
+car_x::     .db CAR_START_X
+car_y::     .db CAR_START_Y
+car_dir::   .db CAR_START_DIR
+car_speed:: .db MIN_SPEED
+prev_x::    .db CAR_START_X      ;; where the car is drawn on screen
+prev_y::    .db CAR_START_Y
+wp_idx::    .db CAR_START_WP
 
-wp_count = 8
-wp_x:: .db 40, 60, 60, 60, 40, 15, 15, 15
-wp_y:: .db 25, 25, 100, 170, 170, 170, 100, 25
-wp_idx:: .db 0
-
-dir_dx:: .db 0, 1, 1, 1, 0, -1, -1, -1
-dir_dy:: .db -1, -1, 0, 1, 1, 1, 0, -1
-
-MAX_SPEED   = 6
-ACCEL       = 1
-TURN_CLOSE  = 8
-THRUST_DIST = 6
-
-cur_wx:: .db 0
-cur_wy:: .db 0
-dx:: .db 0
-dy:: .db 0
-desired_dir:: .db 0
-dist:: .db 0
-ax:: .db 0
-ay:: .db 0
+ax:     .db 0                    ;; |target x - car_x|
+ay:     .db 0                    ;; |target y - car_y|
+sign_x: .db 0                    ;; 1 when the target is to the left
+sign_y: .db 0                    ;; 1 when the target is above
 
 .area _CODE
+
+;; Clockwise lap. Cars must stay on the asphalt driving between these points.
+wp_x:: .db 40, 60, 60, 60, 40, 15, 15, 15
+wp_y:: .db 28, 28, 100, 168, 168, 168, 100, 28
+
+;; Direction 0..7 = N, NE, E, SE, S, SW, W, NW
+dir_dx: .db 0, 1, 1, 1, 0, -1, -1, -1
+dir_dy: .db -1, -1, 0, 1, 1, 1, 0, -1
+
+;; Quadrant directions, indexed by sign_y * 2 + sign_x
+diag_dir: .db 3, 5, 1, 7
 
 _main::
     call fwk_project_init
     call fwk_video_init
-    ld a, #0x00
+    ld hl, #game_palette
+    ld de, #PALETTE_SIZE
+    call cpct_setPalette_asm
+    ld a, #GRASS_BYTE
     call fwk_video_clear_visible
+
+    cpctm_screenPtr_asm de, VMEM, TRACK_X, TRACK_Y
+    ld bc, #(TRACK_H * 256 + TRACK_W)
+    ld a, #ASPHALT_BYTE
+    call cpct_drawSolidBox_asm
+    cpctm_screenPtr_asm de, VMEM, INFIELD_X, INFIELD_Y
+    ld bc, #(INFIELD_H * 256 + INFIELD_W)
+    ld a, #GRASS_BYTE
+    call cpct_drawSolidBox_asm
 
 loop:
     call fwk_system_wait_frame
+    call car_draw                ;; first, while the beam is in vertical blanking
+    call car_drive
+    call car_move
+    jr loop
 
-    ;; --- Autonomous drive ---
+;; Erase the car at its drawn position and draw it at the current one.
+;; The car never leaves the asphalt, so asphalt is what lies under it.
+;; Modified: AF,BC,DE,HL
+car_draw:
+    ld hl, (prev_x)              ;; L = x, H = y
+    ld a, #ASPHALT_BYTE
+    call car_box
+    ld hl, (car_x)
+    ld (prev_x), hl
+    ld a, #CAR_BYTE
+;; In: L = x, H = y, A = fill byte
+car_box:
+    push af
+    ld c, l
+    ld l, h
+    ld h, #0
+    call fwk_video_get_ptr
+    ex de, hl
+    ld bc, #(CAR_H * 256 + CAR_W)
+    pop af
+    jp cpct_drawSolidBox_asm
+
+;; Steer towards the current waypoint and set the speed (lift and coast).
+;; Modified: AF,BC,DE,HL
+car_drive:
     ld a, (wp_idx)
-    ld c, a
     ld hl, #wp_x
-    add hl, bc
-    ld a, (hl)
-    ld (cur_wx), a
-    ld hl, #wp_y
-    add hl, bc
-    ld a, (hl)
-    ld (cur_wy), a
-
-    ld a, (cur_wx)
-    ld b, a
-    ld a, (car_x)
-    sub b
-    neg
-    ld (dx), a
-    ld a, (cur_wy)
-    ld b, a
-    ld a, (car_y)
-    sub b
-    neg
-    ld (dy), a
-
-    call compute_desired_dir
-    ld (desired_dir), a
-
-    ld a, (car_dir)
-    ld b, a
-    ld a, (desired_dir)
-    sub b
-    cp #128
-    jr c, _td_pos
-    add #8
-_td_pos:
-    cp #5
-    jr c, _td_ok1
-    sub #8
-_td_ok1:
-    cp #-4
-    jr nc, _td_ok2
-    add #8
-_td_ok2:
-    ld b, a
-    or a
-    jr z, _no_turn
-    bit 7, b
-    jr nz, _turn_left
-    ld a, (car_dir)
-    inc a
-    and #7
-    ld (car_dir), a
-    jr _no_turn
-_turn_left:
-    ld a, (car_dir)
-    dec a
-    and #7
-    ld (car_dir), a
-_no_turn:
-
-    ld a, (dx)
-    call abs_a
-    ld b, a
-    ld a, (dy)
-    call abs_a
-    add b
-    ld (dist), a
-
-    ld a, (dist)
-    cp #TURN_CLOSE
-    jr nc, _no_advance
-    ld a, (wp_idx)
-    inc a
-    cp #wp_count
-    jr c, _wa_ok
-    xor a
-_wa_ok:
-    ld (wp_idx), a
-_no_advance:
-
-    ld a, (dist)
-    cp #THRUST_DIST
-    jr c, _coast
-    ld a, (car_speed)
-    cp #MAX_SPEED
-    jr nc, _spd_ok
-    inc a
-    ld (car_speed), a
-_spd_ok:
-    jr _phys_done
-_coast:
-    ld a, (car_speed)
-    or a
-    jr z, _phys_done
-    dec a
-    ld (car_speed), a
-_phys_done:
-
-    ld a, (car_speed)
-    or a
-    jr z, _skip_move
-    ld b, a
-    ld a, (car_dir)
-    ld c, a
-    ld hl, #dir_dx
-    ld d, #0
-    ld e, c
-    add hl, de
-    ld a, (hl)
-    or a
-    jr z, _mx0
-    bit 7, a
-    jr nz, _mxneg
-    ld a, (car_x)
-    add b
-    ld (car_x), a
-    jr _mx0
-_mxneg:
-    ld a, (car_x)
-    sub b
-    ld (car_x), a
-_mx0:
-    ld hl, #dir_dy
-    ld d, #0
-    ld e, c
-    add hl, de
-    ld a, (hl)
-    or a
-    jr z, _my0
-    bit 7, a
-    jr nz, _myneg
-    ld a, (car_y)
-    add b
-    ld (car_y), a
-    jr _my0
-_myneg:
-    ld a, (car_y)
-    sub b
-    ld (car_y), a
-_my0:
-_skip_move:
-
-    ;; clamp
-    ld a, (car_x)
-    cp #10
-    jr nc, _cx_lo_ok
-    ld a, #10
-    ld (car_x), a
-_cx_lo_ok:
-    ld a, (car_x)
-    cp #70
-    jr c, _cx_hi_ok
-    ld a, #69
-    ld (car_x), a
-_cx_hi_ok:
-    ld a, (car_y)
-    cp #20
-    jr nc, _cy_lo_ok
-    ld a, #20
-    ld (car_y), a
-_cy_lo_ok:
-    ld a, (car_y)
-    cp #180
-    jr c, _cy_hi_ok
-    ld a, #179
-    ld (car_y), a
-_cy_hi_ok:
-
-render:
-    ld a, #0x00
-    call fwk_video_clear_visible
-
-    ld hl, #20
-    ld c, #10
-    call fwk_video_get_ptr
-    ex de, hl
-    ld b, #160
-    ld c, #60
-    ld a, #0x55
-    call cpct_drawSolidBox_asm
-
-    ld hl, #40
-    ld c, #25
-    call fwk_video_get_ptr
-    ex de, hl
-    ld b, #120
-    ld c, #30
-    ld a, #0x00
-    call cpct_drawSolidBox_asm
-
-    ld a, (car_y)
-    ld l, a
-    ld h, #0
-    ld a, (car_x)
-    ld c, a
-    ld a, (car_y)
-    ld l, a
-    ld h, #0
-    call fwk_video_get_ptr
-    ex de, hl
-    ld b, #4
-    ld c, #4
-    ld a, #0xAA
-    call cpct_drawSolidBox_asm
-
-    jp loop
-
-abs_a:
-    bit 7, a
-    ret z
-    neg
-    ret
-
-compute_desired_dir:
-    ld a, (dx)
-    ld b, a
-    ld a, (dy)
-    ld c, a
-    ld a, b
-    or a
-    jr nz, _cdd_nz
-    ld a, c
-    or a
-    jr nz, _cdd_nz
-    ld a, (car_dir)
-    ret
-_cdd_nz:
-    ld a, b
-    call abs_a
+    call table_get
+    ld hl, #car_x
+    call axis_distance
     ld (ax), a
     ld a, c
-    call abs_a
+    ld (sign_x), a
+    ld a, (wp_idx)
+    ld hl, #wp_y
+    call table_get
+    ld hl, #car_y
+    call axis_distance
     ld (ay), a
-    ld a, (ay)
-    add a
-    ld d, a
+    ld a, c
+    ld (sign_y), a
+
+    ;; Distance |dx|+|dy|, saturated at 255
     ld a, (ax)
-    cp d
-    jr nc, _horiz_dominant
-    ld a, (ax)
-    add a
-    ld d, a
+    ld b, a
     ld a, (ay)
-    cp d
-    jr nc, _vert_dominant
-    jr _diag
-_horiz_dominant:
+    add a, b
+    jr nc, _cd_dist
+    ld a, #DIST_MAX
+_cd_dist:
+    cp #TURN_DIST
+    jr nc, _cd_speed
+    ld a, (wp_idx)
+    inc a
+    cp #WP_COUNT
+    jr c, _cd_store_wp
+    xor a
+_cd_store_wp:
+    ld (wp_idx), a
+    ret                          ;; same course this frame, new target next one
+
+_cd_speed:
+    cp #LIFT_DIST
+    ld hl, #car_speed
+    ld a, (hl)
+    jr c, _cd_lift
+    cp #MAX_SPEED
+    jr nc, _cd_steer
+    inc (hl)
+    jr _cd_steer
+_cd_lift:
+    cp #(MIN_SPEED + 1)
+    jr c, _cd_steer
+    dec (hl)
+
+_cd_steer:
+    call wanted_dir
+    ld hl, #car_dir
+    sub (hl)
+    and #DIR_MASK                       ;; eighths of a turn clockwise
+    ret z
+    cp #DIR_LEFT_FROM
+    ld a, (hl)
+    jr c, _cd_right
+    sub #2
+_cd_right:
+    inc a
+    and #DIR_MASK
+    ld (hl), a
+    ret
+
+;; Out: A = direction (0..7) closest to the target. Modified: AF,BC,DE,HL
+;; An axis wins alone when it is at least twice the other one. Halving the big
+;; one instead of doubling the small one keeps it in 8 bits.
+wanted_dir:
+    ld a, (ax)
+    ld b, a
+    ld a, (ay)
+    ld c, a
     ld a, b
-    bit 7, a
-    jr nz, _w
-    ld a, #2
+    srl a
+    cp c
+    jr c, _wd_not_x
+    ld a, (sign_x)               ;; E = 2, W = 6
+    add a, a
+    add a, a
+    add a, #DIR_EAST
     ret
-_w:
-    ld a, #6
-    ret
-_vert_dominant:
+_wd_not_x:
     ld a, c
-    bit 7, a
-    jr nz, _n
-    ld a, #4
+    srl a
+    cp b
+    jr c, _wd_diag
+    ld a, (sign_y)               ;; S = 4, N = 0
+    xor #1
+    add a, a
+    add a, a
     ret
-_n:
-    ld a, #0
+_wd_diag:
+    ld a, (sign_y)
+    add a, a
+    ld hl, #sign_x
+    add a, (hl)
+    ld hl, #diag_dir
+;; In: HL = table, A = index. Out: A = entry. Modified: F,DE,HL
+table_get:
+    ld e, a
+    ld d, #0
+    add hl, de
+    ld a, (hl)
     ret
-_diag:
-    ld a, b
-    bit 7, a
-    jr nz, _left_half
-    ld a, c
-    bit 7, a
-    jr nz, _ne
-    ld a, #3
+
+;; In: A = target, HL -> position. Out: A = |target - position|,
+;; C = 1 when the target is the smaller one. Unsigned, so any distance is valid.
+axis_distance:
+    ld c, #0
+    sub (hl)
+    ret nc
+    neg
+    inc c
     ret
-_ne:
-    ld a, #1
-    ret
-_left_half:
-    ld a, c
-    bit 7, a
-    jr nz, _nw
-    ld a, #5
-    ret
-_nw:
-    ld a, #7
+
+;; Move car_speed steps along car_dir. Modified: AF,BC,DE,HL
+car_move:
+    ld a, (car_dir)
+    ld hl, #dir_dx
+    call table_get
+    ld c, a
+    ld a, (car_dir)
+    ld hl, #dir_dy
+    call table_get
+    ld d, a
+    ld a, (car_speed)
+    ld b, a
+    ld hl, (car_x)               ;; L = x, H = y
+_cm_step:
+    ld a, l
+    add a, c
+    ld l, a
+    ld a, h
+    add a, d
+    ld h, a
+    djnz _cm_step
+    ld (car_x), hl
     ret

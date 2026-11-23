@@ -79,3 +79,48 @@ GAME_DRONE_LEG = 40
 
 GAME_PLAYER_COMPS = ECS_C_RENDER|ECS_C_MOTION|ECS_C_INPUT
 GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
+
+;; --- Lift and Coast -------------------------------------------------------
+
+.globl cpct_drawSolidBox_asm
+.globl car_x, car_y, car_dir, car_speed, prev_x, prev_y, wp_idx, wp_x, wp_y
+
+;; Solid Mode 0 bytes of the pens in assets/palette.json.
+GRASS_BYTE   = 0x00              ;; pen 0, black
+ASPHALT_BYTE = 0x0C              ;; pen 2, white
+CAR_BYTE     = 0xCC              ;; pen 3, red
+
+;; Track and infield rectangles: x and width in bytes (width <= 64, the limit of
+;; cpct_drawSolidBox_asm), y and height in lines.
+TRACK_X = 10
+TRACK_Y = 20
+TRACK_W = 60
+TRACK_H = 160
+INFIELD_X = 25
+INFIELD_Y = 40
+INFIELD_W = 30
+INFIELD_H = 120
+
+CAR_W = 4                        ;; bytes
+CAR_H = 4                        ;; lines
+CAR_START_X = 60
+CAR_START_Y = 100
+CAR_START_DIR = 4                ;; S; directions run clockwise, 0 = N
+CAR_START_WP = 3                 ;; waypoint ahead of the start
+
+WP_COUNT = 8
+
+;; Speeds are steps per frame: 1 byte in x, 1 line in y. The car lifts inside
+;; LIFT_DIST (|dx|+|dy|) of a waypoint and reaches it inside TURN_DIST. At
+;; MIN_SPEED a diagonal moves 2, so a TURN_DIST of 4 cannot be jumped over.
+MAX_SPEED = 2
+MIN_SPEED = 1
+LIFT_DIST = 12
+TURN_DIST = 5                    ;; reached when the distance is below this
+
+VMEM = 0xC000
+PALETTE_SIZE = 16
+DIST_MAX = 255                   ;; saturated |dx|+|dy|
+DIR_MASK = 7
+DIR_LEFT_FROM = 5                ;; from 5 eighths clockwise, turning left is shorter
+DIR_EAST = 2                     ;; W = E + 4; N = 0, S = 4

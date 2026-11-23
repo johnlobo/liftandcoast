@@ -1,8 +1,8 @@
 # LIFT AND COAST
 
 Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
-Un juego mínimo con el ECS de GlasnostFWK: una nave que se mueve con las flechas
-del cursor y tres drones que patrullan.
+Un coche autónomo da vueltas a un circuito: 8 waypoints, gira en 8 direcciones y
+levanta el pie antes de cada waypoint.
 
 ```sh
 glasnost build      # compila a build/ (LIFTANDC.BIN, .CDT y .DSK)
@@ -10,6 +10,9 @@ glasnost run        # abre el .DSK en el emulador: RUN"LIFTANDC
 glasnost test       # comprueba el proyecto y que compila
 glasnost config --title "OTRO TITULO"   # cambia título, vídeo o memoria extendida
 ```
+
+`python3 -m unittest discover -s tests -v` (tras compilar) juega en BluePixel headless y
+comprueba vueltas completas, coche siempre en asfalto, 50 pasos por segundo y pantalla limpia.
 
 Tu código está en `main.s` y `common.inc`. Lo que escribe `glasnost`
 (`generated/`, y las claves `name`, `amsdos_name`, `profile`, `transparency` y
