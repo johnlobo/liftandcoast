@@ -11,6 +11,8 @@ car_y::     .db 100         ; screen/world y (0..199)
 car_dir::   .db 0           ; current direction index 0..7
 car_speed:: .db 0           ; current speed (0..MAX_SPEED)
 car_pause:: .db 0           ; 1 = paused
+prev_x::    .db 0
+prev_y::    .db 0
 
 ;; ---- Waypoints around a small rectangular track (centerline) ----
 ;; Track: outer (10,20)-(150,180), inner hole; centerline ~ 8 points.
@@ -37,6 +39,31 @@ _main::
     call fwk_video_init
     ld a, #0x00
     call fwk_video_clear_visible
+
+    ;; Draw track once (static background)
+    ld hl, #20
+    ld c, #10
+    call fwk_video_get_ptr
+    ex de, hl
+    ld b, #160
+    ld c, #60
+    ld a, #0x55
+    call cpct_drawSolidBox_asm
+
+    ld hl, #40
+    ld c, #25
+    call fwk_video_get_ptr
+    ex de, hl
+    ld b, #120
+    ld c, #30
+    ld a, #0x00
+    call cpct_drawSolidBox_asm
+
+    ;; initial prev car position
+    ld a, (car_x)
+    ld (prev_x), a
+    ld a, (car_y)
+    ld (prev_y), a
 
 loop:
     call fwk_system_wait_frame
@@ -282,39 +309,32 @@ _cy_lo_ok:
 _cy_hi_ok:
 
 render:
-    ;; clear screen to grass (pen 0)
-    ld a, #0x00
-    call fwk_video_clear_visible
-
-    ;; draw track: outer rect road (pen 0x55) then inner hole grass (0x00)
-    ;; Outer: (10,20) w=60 h=160
-    ld hl, #20
-    ld c, #10
+    ;; erase previous car position (4x4) with road color 0x55
+    ld a, (prev_y)
+    ld l, a
+    ld h, #0
+    ld a, (prev_x)
+    ld c, a
+    ld a, (prev_y)
+    ld l, a
+    ld h, #0
     call fwk_video_get_ptr
     ex de, hl
-    ld b, #160
-    ld c, #60
+    ld b, #4
+    ld c, #4
     ld a, #0x55
     call cpct_drawSolidBox_asm
 
-    ;; Inner hole: (25,40) w=30 h=120
-    ld hl, #40
-    ld c, #25
-    call fwk_video_get_ptr
-    ex de, hl
-    ld b, #120
-    ld c, #30
-    ld a, #0x00
-    call cpct_drawSolidBox_asm
-
-    ;; draw waypoints as dots (pen 0xFF)
-    ;; (skip for simplicity)
+    ;; update prev = current
+    ld a, (car_x)
+    ld (prev_x), a
+    ld a, (car_y)
+    ld (prev_y), a
 
     ;; draw car as 4x4 box (pen 0xFF)
     ld a, (car_y)
     ld l, a
     ld h, #0
-    ; fwk_video_get_ptr expects HL=y (16-bit), C=x
     ld a, (car_x)
     ld c, a
     ld a, (car_y)
