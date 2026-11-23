@@ -5,18 +5,19 @@
 .area _DATA
 
 ;; Starting grid. Cars of one lane must start FOLLOW_DIST or more apart: closer than
-;; 32 lines they would overlap in the corners, and nothing slows a car below MIN_SPEED.
+;; 24 lines they would overlap in the corners, and nothing slows a car below MIN_SPEED.
 cars::
-    CAR 68, 120, 4, 3, 6, 0
-    CAR 68, 60, 4, 4, 6, 1
-    CAR 54, 23, 2, 3, 5, 2
-    CAR 52, 60, 0, 5, 4, 3
+    CAR 67, 100, 4, 3, 6, 0
+    CAR 67, 56, 4, 4, 6, 1
+    CAR 55, 32, 2, 3, 5, 2
+    CAR 53, 70, 0, 5, 4, 3
 
 main_dir: .db 0                  ;; direction of the straight being driven
 along:    .db 0                  ;; |target - position| along it, and 1 in
 along_s:  .db 0                  ;; along_s when the target is the smaller one
 cross:    .db 0                  ;; the same across it
 cross_s:  .db 0
+try_lane: .db 0                  ;; lane being considered for overtaking
 follows:  .db 0                  ;; 1 when some car ahead sets the pace
 gap_min:  .db 0                  ;; gap below which the car follows
 limit:    .db 0                  ;; top speed for this frame: corner, car very close
@@ -25,28 +26,30 @@ pace:     .db 0                  ;; cruising speed for this frame
 .area _CODE
 
 ;; One waypoint per corner for each lane: the line of a car driving on the right
-;; of the straights, and then on the left. The two lines never cross, so cars can go
+;; of the straights, in the middle and on the left. The lines never cross, so cars can go
 ;; side by side through corners.
 wp_x::
-    .db 8, 24, 24, 52, 52, 68, 68, 8
-    .db 3, 29, 29, 47, 47, 73, 73, 3
+    .db 10, 24, 24, 53, 53, 67, 67, 10
+    .db 6, 28, 28, 49, 49, 71, 71, 6
+    .db 2, 32, 32, 45, 45, 75, 75, 2
 wp_y::
-    .db 23, 23, 101, 101, 23, 23, 159, 159
-    .db 5, 5, 83, 83, 5, 5, 177, 177
+    .db 32, 32, 108, 108, 32, 32, 156, 156
+    .db 18, 18, 94, 94, 18, 18, 170, 170
+    .db 4, 4, 80, 80, 4, 4, 184, 184
 
 ;; Direction of the straight that ends at each waypoint
 wp_dir:: .db 0, 2, 4, 2, 0, 2, 4, 6
 
 track_rects::
-    TRACK_RECT 2, 4, 11, 190     ;; left straight
-    TRACK_RECT 2, 4, 32, 36      ;; top left
-    TRACK_RECT 23, 4, 11, 114    ;; U, way down
-    TRACK_RECT 23, 82, 34, 36    ;; U, bottom
-    TRACK_RECT 46, 4, 11, 114    ;; U, way up
-    TRACK_RECT 46, 4, 32, 36     ;; top right
-    TRACK_RECT 67, 4, 11, 190    ;; right straight
-    TRACK_RECT 2, 158, 38, 36    ;; bottom straight, in two halves
-    TRACK_RECT 40, 158, 38, 36
+    TRACK_RECT 1, 2, 13, 196     ;; left straight
+    TRACK_RECT 1, 2, 35, 44      ;; top left
+    TRACK_RECT 23, 2, 13, 120    ;; U, way down
+    TRACK_RECT 23, 78, 34, 44    ;; U, bottom
+    TRACK_RECT 44, 2, 13, 120    ;; U, way up
+    TRACK_RECT 44, 2, 35, 44     ;; top right
+    TRACK_RECT 66, 2, 13, 196    ;; right straight
+    TRACK_RECT 1, 154, 39, 44    ;; bottom straight, in two halves
+    TRACK_RECT 40, 154, 39, 44
     .db TRACK_END
 
 ;; 8.8 displacement of one speed step, per direction: N, NE, E, SE, S, SW, W, NW
@@ -129,14 +132,16 @@ car_draw:
     call car_ptr
     ld a, CAR_DIR(ix)
     ld CAR_DRAWN_DIR(ix), a
+    add a, a                     ;; * 36, the bytes of a sprite (CAR_W * CAR_H)
+    add a, a
     ld l, a
     ld h, #0
-    add hl, hl                   ;; * 64, the bytes of a sprite (CAR_W * CAR_H)
+    ld c, l
+    ld b, h                      ;; BC = direction * 4
     add hl, hl
     add hl, hl
     add hl, hl
-    add hl, hl
-    add hl, hl
+    add hl, bc
     push de
     ld e, CAR_SPRITES(ix)
     ld d, CAR_SPRITES+1(ix)
@@ -340,8 +345,8 @@ _cd_right:
     ld CAR_DIR(ix), a
     ret
 
-;; Change lane when a slower car sets the pace, the straight is long enough and the
-;; other lane is clear. Modified: AF,BC,DE,HL,IY
+;; Change lane when a slower car sets the pace, the straight is long enough and a
+;; lane next to it is clear; the right one first. Modified: AF,BC,DE,HL,IY
 overtake:
     ld a, (follows)
     or a
@@ -358,9 +363,24 @@ overtake:
     ld a, (main_dir)
     cp CAR_DIR(ix)
     ret nz                       ;; still leaving the corner
+    ld a, CAR_LANE(ix)
+    cp #LANE_RIGHT
+    jr z, _ov_left
+    sub #LANE_STEP
+    call lane_try
+    ret nc
+_ov_left:
+    ld a, CAR_LANE(ix)
+    cp #LANE_LEFT
+    ret z
+    add a, #LANE_STEP
+;; Move the car of IX to lane A, next to its own, if it is clear.
+;; Out: carry set when it is not. Modified: AF,BC,DE,HL,IY
+lane_try:
+    ld (try_lane), a
     ld iy, #cars
     ld b, #CAR_COUNT
-_ov_car:
+_lt_car:
     push bc
     push ix
     pop de
@@ -368,28 +388,28 @@ _ov_car:
     pop hl
     or a
     sbc hl, de
-    jr z, _ov_next               ;; itself
+    jr z, _lt_next               ;; itself
     ld a, CAR_SHIFT(iy)
     or a
-    jr nz, _ov_near
-    ld a, CAR_LANE(iy)
-    cp CAR_LANE(ix)
-    jr z, _ov_next               ;; in this lane: not in the way
-_ov_near:
+    jr nz, _lt_near
+    ld a, (try_lane)
+    cp CAR_LANE(iy)
+    jr nz, _lt_next
+_lt_near:
     call gap
     cp #CLEAR_DIST
-    jr nc, _ov_next
-    pop bc
+    jr nc, _lt_next
+    pop bc                       ;; carry set
     ret
-_ov_next:
+_lt_next:
     ld de, #CAR_SIZE
     add iy, de
     pop bc
-    djnz _ov_car
-    ld a, CAR_LANE(ix)
-    xor #LANE_TOGGLE
+    djnz _lt_car
+    ld a, (try_lane)
     ld CAR_LANE(ix), a
     ld CAR_SHIFT(ix), #1
+    or a                         ;; carry clear
     ret
 
 ;; In: IX, IY = cars. Out: A = gap in lines, 4*|dx| + |dy|, saturated.

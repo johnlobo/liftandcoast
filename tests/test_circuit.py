@@ -35,7 +35,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT"):
             setattr(self, name.lower(), raw[CONST["CAR_" + name]])
         self.fx = self.x * 256 + raw[CONST["CAR_X_FRAC"]]
         self.fy = self.y * 256 + raw[CONST["CAR_Y_FRAC"]]
@@ -59,7 +59,7 @@ class Circuit(unittest.TestCase):
             for _ in range(1500):                   # until the last rectangle and the cars show
                 emu.run(1)
                 bottom = emu.read(0xC000 + (193 & 7) * 0x800 + (193 >> 3) * 80 + 77)[0]
-                if bottom == ASPHALT and emu.read("cars", 2)[1] == 68:
+                if bottom == ASPHALT and emu.read("cars", 2)[1] == 67:
                     break
             else:
                 raise RuntimeError("the game did not start")
@@ -87,16 +87,16 @@ class Circuit(unittest.TestCase):
             words = emu.read("vel_x", 32)               # vel_y follows vel_x
             words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 32, 2)]
             cls.velocity = list(zip(words[:8], words[8:]))
-            wp = emu.read("wp_x", 4 * WAYPOINTS)        # two lanes; wp_y follows wp_x
-            cls.wp = list(zip(wp[:2 * WAYPOINTS], wp[2 * WAYPOINTS:]))
+            wp = emu.read("wp_x", 6 * WAYPOINTS)        # three lanes; wp_y follows wp_x
+            cls.wp = list(zip(wp[:3 * WAYPOINTS], wp[3 * WAYPOINTS:]))
             cls.wp_dir = emu.read("wp_dir", WAYPOINTS)
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
             cls.last = cars()
 
-    def test_track_rectangles_fit_the_screen_and_two_cars(self):
+    def test_track_rectangles_fit_the_screen_and_three_cars(self):
         for x, y, w, h in self.rects:
             self.assertTrue(w <= 64 and x + w <= 80 and y + h <= 200, (x, y, w, h))
-            self.assertTrue(w >= 2 * W and h >= 2 * H, (x, y, w, h))
+            self.assertTrue(w >= 3 * W and h >= 3 * H, (x, y, w, h))
         self.assertEqual(len(self.rects), 9)
 
     def each(self):
@@ -134,6 +134,26 @@ class Circuit(unittest.TestCase):
         changes = [sum(a.lane != b.lane for a, b in zip(t, t[1:])) for _, t in self.each()]
         self.assertEqual([c > 0 for c, m in zip(changes, top) if m == min(top)], [False] * top.count(min(top)))
         self.assertTrue(all(c > 0 for c, m in zip(changes, top) if m > min(top)), changes)
+
+    def test_lanes_run_from_right_to_left_of_travel(self):
+        sides = {0: (-1, 0), 2: (0, -1), 4: (1, 0), 6: (0, 1)}      # towards the left
+        for i, d in enumerate(self.wp_dir):
+            for lane in (0, 1):
+                (x0, y0), (x1, y1) = (self.wp[i + WAYPOINTS * k] for k in (lane, lane + 1))
+                sx, sy = sides[d]
+                self.assertGreaterEqual((x1 - x0) * sx, W + 1 if sx else 0, f"waypoint {i}")
+                self.assertGreaterEqual((y1 - y0) * sy, H + 2 if sy else 0, f"waypoint {i}")
+
+    def test_a_car_is_marked_while_it_changes_lane(self):
+        for c, t in self.each():
+            for n, (a, b) in enumerate(zip(t, t[1:])):
+                if a.lane == b.lane:
+                    continue
+                self.assertEqual(b.shift, 1, f"car {c} frame {n}")
+                end = next(k for k in range(n + 1, len(t)) if not t[k].shift)
+                wx, wy = self.wp[b.wp + b.lane]
+                off = abs(wx - t[end].x) if self.wp_dir[b.wp] in (0, 4) else abs(wy - t[end].y) // 2
+                self.assertEqual(off, 0, f"car {c} frame {n}: mark dropped off its lane")
 
     def test_lane_changes_start_on_a_long_straight(self):
         for c, t in self.each():

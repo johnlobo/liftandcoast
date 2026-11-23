@@ -90,14 +90,14 @@ GRASS_BYTE   = 0x00              ;; pen 0, black
 ASPHALT_BYTE = 0x0C              ;; pen 2, white
 
 ;; The track is a table of asphalt rectangles (track_rects in main.s). Straights
-;; are two cars wide: 11 bytes the vertical ones, 36 lines the horizontal ones.
+;; have three lanes: 13 bytes the vertical ones, 44 lines the horizontal ones.
 .macro TRACK_RECT x, y, w, h     ;; bytes, lines; w <= 64 (cpct_drawSolidBox_asm)
     .db x, y, w, h
 .endm
 TRACK_END = 0                    ;; a first byte of 0 ends the table
 
-CAR_W = 4                        ;; bytes
-CAR_H = 16                       ;; lines
+CAR_W = 3                        ;; bytes
+CAR_H = 12                       ;; lines
 ;; Car record, one per car in the table cars. Position is 8.8: X and Y are the
 ;; integer parts. PREV_X, PREV_Y and DRAWN_DIR are what is on screen.
 CAR_X_FRAC = 0
@@ -115,11 +115,11 @@ CAR_DRAWN_DIR = 11
 CAR_SPRITES = 12                 ;; pointer to its 8 sprites
 CAR_FOLLOW = 14                  ;; FOLLOW_DIST, or RELEASE_DIST while following
 CAR_PACE = 15                    ;; cruising speed: its top one, or that of the car ahead
-CAR_LANE = 16                    ;; LANE_RIGHT or LANE_LEFT: offset in wp_x and wp_y
+CAR_LANE = 16                    ;; LANE_RIGHT to LANE_LEFT
 CAR_SHIFT = 17                   ;; 1 while changing lane (it occupies both)
 CAR_SIZE = 18
 CAR_COUNT = 4
-CAR_SPRITE_SET = 512             ;; 8 sprites of CAR_W * CAR_H bytes
+CAR_SPRITE_SET = 288             ;; 8 sprites of CAR_W * CAR_H bytes
 
 .macro CAR x, y, dir, max, wp, team
     .db 0, x, 0, y, dir, MIN_SPEED, max, wp, DIST_MAX, x, y, dir
@@ -128,9 +128,9 @@ CAR_SPRITE_SET = 512             ;; 8 sprites of CAR_W * CAR_H bytes
 .endm
 
 WP_COUNT = 8
-LANE_RIGHT = 0
-LANE_LEFT = WP_COUNT
-LANE_TOGGLE = LANE_LEFT
+LANE_RIGHT = 0                   ;; offsets of a lane in wp_x and wp_y
+LANE_STEP = WP_COUNT
+LANE_LEFT = LANE_STEP * 2
 
 
 ;; On screen a byte is as wide as 4 lines are tall, so one step is worth the same
@@ -141,7 +141,7 @@ VEL_X      = 32
 VEL_Y_DIAG = 91
 VEL_X_DIAG = 23
 
-;; Speeds are steps per frame (4 = 2 lines). Above 7 a car would move more than
+;; Speeds are steps per frame (4 = 2 lines). Above 8 a car would move more than
 ;; 1 byte, which car_draw does not erase. Distances are in lines (1 byte = 4): the
 ;; car lifts inside LIFT_DIST of its corner and turns inside TURN_DIST.
 MIN_SPEED = 2
@@ -150,14 +150,14 @@ LIFT_DIST = 24
 ;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
 ;; or the speed flickers). It slows with the car ahead only inside CLOSE_DIST, so
 ;; that a lift for a corner does not ripple back through the queue.
-FOLLOW_DIST = 52
-RELEASE_DIST = 68
-CLOSE_DIST = 36
+FOLLOW_DIST = 40
+RELEASE_DIST = 56
+CLOSE_DIST = 28
 TURN_DIST = 2                    ;; reached when the distance is below this
 ;; Overtaking: at least this long to the corner, and no car within CLEAR_DIST
-;; (|dx|*4+|dy|, of which some 20 are the width of the lane) in the other lane.
-PASS_DIST = 64
-CLEAR_DIST = 80
+;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
+PASS_DIST = 48
+CLEAR_DIST = 64
 
 PALETTE_SIZE = 16
 DIST_MAX = 255                   ;; saturated distance in lines

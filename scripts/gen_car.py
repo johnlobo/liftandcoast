@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Draws assets/src/car.png: one row per team, the car from above in 8 directions (N, NE, ... NW).
 
-Each frame is 8x16 Mode 0 pixels. A pixel is twice as wide as tall on screen, so
-the frame is a 16x16 square there. Frames are opaque: the car only drives on
+Each frame is 6x12 Mode 0 pixels. A pixel is twice as wide as tall on screen, so
+the frame is a 12x12 square there. Frames are opaque: the car only drives on
 asphalt, so the background is asphalt and no mask is needed.
 
     python3 scripts/gen_car.py && ../../bin/glasnost build
@@ -14,17 +14,17 @@ import zlib
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
-WIDTH, HEIGHT, FRAMES = 8, 16, 8
+WIDTH, HEIGHT, FRAMES = 6, 12, 8
 BLACK, ASPHALT, WHITE = 0, 2, 15      # pens
 BODY, WING = -1, -2                   # replaced by the pens of each team
 TEAMS = [(4, 3), (12, 14), (10, 11), (6, 9)]              # (body, wing)
 
 # (pen, x0, y0, x1, y1) in screen lines from the centre, nose up; last one wins.
 PARTS = [
-    (BLACK, -5, -6, 5, -2), (BLACK, -5, 2, 5, 7),         # wheels
-    (BODY, -3, -6, 3, 7),                                 # body
-    (WING, -5, -8, 5, -6), (WING, -5, 6, 5, 8),  # wings
-    (WHITE, -2, -1, 2, 3),                               # helmet
+    (BLACK, -4, -4, 4, -1), (BLACK, -4, 2, 4, 5),         # wheels
+    (BODY, -2, -5, 2, 5),                                 # body
+    (WING, -4, -6, 4, -4), (WING, -4, 5, 4, 6),           # wings
+    (WHITE, -2, 0, 2, 2),                                 # helmet
 ]
 
 
