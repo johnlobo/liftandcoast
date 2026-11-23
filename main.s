@@ -4,7 +4,11 @@
 
 .area _DATA
 
+;; Position in 8.8 fixed point; car_x and car_y are the integer parts, in bytes
+;; and lines.
+car_x_frac:: .db 0
 car_x::     .db CAR_START_X
+car_y_frac:: .db 0
 car_y::     .db CAR_START_Y
 car_dir::   .db CAR_START_DIR
 car_speed:: .db MIN_SPEED
@@ -12,8 +16,8 @@ prev_x::    .db CAR_START_X      ;; where the car is drawn on screen
 prev_y::    .db CAR_START_Y
 wp_idx::    .db CAR_START_WP
 
-ax:     .db 0                    ;; |target x - car_x|
-ay:     .db 0                    ;; |target y - car_y|
+ax:     .db 0                    ;; |target x - car_x|, bytes
+ay:     .db 0                    ;; |target y - car_y|, lines
 sign_x: .db 0                    ;; 1 when the target is to the left
 sign_y: .db 0                    ;; 1 when the target is above
 
@@ -23,9 +27,9 @@ sign_y: .db 0                    ;; 1 when the target is above
 wp_x:: .db 40, 60, 60, 60, 40, 15, 15, 15
 wp_y:: .db 28, 28, 100, 168, 168, 168, 100, 28
 
-;; Direction 0..7 = N, NE, E, SE, S, SW, W, NW
-dir_dx: .db 0, 1, 1, 1, 0, -1, -1, -1
-dir_dy: .db -1, -1, 0, 1, 1, 1, 0, -1
+;; 8.8 displacement of one speed step, per direction: N, NE, E, SE, S, SW, W, NW
+vel_x:: .dw 0, VEL_X_DIAG, VEL_X, VEL_X_DIAG, 0, -VEL_X_DIAG, -VEL_X, -VEL_X_DIAG
+vel_y:: .dw -VEL_Y, -VEL_Y_DIAG, 0, VEL_Y_DIAG, VEL_Y, VEL_Y_DIAG, 0, -VEL_Y_DIAG
 
 ;; Quadrant directions, indexed by sign_y * 2 + sign_x
 diag_dir: .db 3, 5, 1, 7
@@ -62,7 +66,10 @@ car_draw:
     ld hl, (prev_x)              ;; L = x, H = y
     ld a, #ASPHALT_BYTE
     call car_box
-    ld hl, (car_x)
+    ld a, (car_x)
+    ld l, a
+    ld a, (car_y)
+    ld h, a
     ld (prev_x), hl
     ld a, #CAR_BYTE
 ;; In: L = x, H = y, A = fill byte
@@ -97,12 +104,17 @@ car_drive:
     ld a, c
     ld (sign_y), a
 
-    ;; Distance |dx|+|dy|, saturated at 255
+    ;; Distance in lines, 4*|dx| + |dy|, saturated at DIST_MAX
     ld a, (ax)
+    add a, a
+    jr c, _cd_far
+    add a, a
+    jr c, _cd_far
     ld b, a
     ld a, (ay)
     add a, b
     jr nc, _cd_dist
+_cd_far:
     ld a, #DIST_MAX
 _cd_dist:
     cp #TURN_DIST
@@ -147,17 +159,20 @@ _cd_right:
     ret
 
 ;; Out: A = direction (0..7) closest to the target. Modified: AF,BC,DE,HL
-;; An axis wins alone when it is at least twice the other one. Halving the big
-;; one instead of doubling the small one keeps it in 8 bits.
+;; An axis wins alone when it is at least twice the other one, both in lines (a
+;; byte is 4 lines wide): x when 4*ax >= 2*ay, y when ay >= 8*ax. Reduced to
+;; 2*ax >= ay and ay/8 >= ax, exact in 8 bits for any distance.
 wanted_dir:
     ld a, (ax)
     ld b, a
     ld a, (ay)
     ld c, a
     ld a, b
-    srl a
+    add a, a
+    jr c, _wd_x                  ;; 2*ax > 255 >= ay
     cp c
     jr c, _wd_not_x
+_wd_x:
     ld a, (sign_x)               ;; E = 2, W = 6
     add a, a
     add a, a
@@ -165,6 +180,8 @@ wanted_dir:
     ret
 _wd_not_x:
     ld a, c
+    srl a
+    srl a
     srl a
     cp b
     jr c, _wd_diag
@@ -197,26 +214,36 @@ axis_distance:
     inc c
     ret
 
-;; Move car_speed steps along car_dir. Modified: AF,BC,DE,HL
+;; Move car_speed steps along car_dir; car_speed must not be 0 (MIN_SPEED >= 1). Modified: AF,BC,DE,HL
 car_move:
+    ld hl, #vel_x
+    ld de, #car_x_frac
+    call axis_move
+    ld hl, #vel_y
+    ld de, #car_y_frac
+;; In: HL = velocity table, DE -> 8.8 position. Modified: AF,BC,DE,HL
+axis_move:
+    push de
     ld a, (car_dir)
-    ld hl, #dir_dx
-    call table_get
-    ld c, a
-    ld a, (car_dir)
-    ld hl, #dir_dy
-    call table_get
-    ld d, a
+    add a, a
+    ld e, a
+    ld d, #0
+    add hl, de
+    ld c, (hl)
+    inc hl
+    ld b, (hl)                   ;; BC = velocity
+    pop hl
+    ld e, (hl)
+    inc hl
+    ld d, (hl)                   ;; DE = position, HL -> its high byte
+    ex de, hl
     ld a, (car_speed)
-    ld b, a
-    ld hl, (car_x)               ;; L = x, H = y
-_cm_step:
-    ld a, l
-    add a, c
-    ld l, a
-    ld a, h
-    add a, d
-    ld h, a
-    djnz _cm_step
-    ld (car_x), hl
+_am_step:
+    add hl, bc
+    dec a
+    jr nz, _am_step
+    ex de, hl
+    ld (hl), d
+    dec hl
+    ld (hl), e
     ret

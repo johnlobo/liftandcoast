@@ -19,7 +19,7 @@ HEADLESS = Path(os.environ.get("BLUEPIXEL_HEADLESS", PIXEL / "build/bluepixel-he
 ROMS = Path(os.environ.get("BLUEPIXEL_ROMS", PIXEL / "web/roms"))
 sys.path.insert(0, str(GLASNOST / "tools/glasnost"))
 
-FRAMES = 1500
+FRAMES = int(os.environ.get("LAP_FRAMES", 1500))
 CONST = {k: int(v, 0) for k, v in re.findall(
     r"^([A-Z_]+) *= *(0x[0-9A-Fa-f]+|\d+)", (PROJECT / "common.inc").read_text(), re.M)}
 WAYPOINTS = CONST["WP_COUNT"]
@@ -27,6 +27,7 @@ ASPHALT, CAR = CONST["ASPHALT_BYTE"], CONST["CAR_BYTE"]
 CAR_W, CAR_H = CONST["CAR_W"], CONST["CAR_H"]
 # Closest the car must get to a waypoint before heading for the next one.
 TURN_LIMIT = 4
+X_LINES = 4                                     # a byte is as wide as 4 lines are tall
 
 
 def asphalt(x, y):
@@ -53,12 +54,19 @@ class Circuit(unittest.TestCase):
             emu.call("input.text", {"text": 'run"liftandc\n'})
             emu.run(600)
             cls.trace = []
+            cls.motion = []
             for _ in range(FRAMES):
                 emu.run(1)
                 cls.trace.append((emu.read("car_x")[0], emu.read("car_y")[0],
                                   emu.read("wp_idx")[0]))
+                fx, x, fy, y = emu.read("car_x_frac", 4)
+                cls.motion.append((x * 256 + fx, y * 256 + fy,
+                                   emu.read("car_dir")[0], emu.read("car_speed")[0]))
             # prev_x/prev_y: where the car is drawn (the logic is one step ahead).
             cls.car = tuple(emu.read("prev_x", 2))
+            words = emu.read("vel_x", 32)               # vel_y follows vel_x
+            words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 32, 2)]
+            cls.velocity = list(zip(words[:8], words[8:]))
             cls.wp = emu.read("wp_x", 2 * WAYPOINTS)   # wp_y follows wp_x
             cls.rgba = base64.b64decode(emu.capture()["data_base64"])
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
@@ -76,13 +84,13 @@ class Circuit(unittest.TestCase):
 
     def test_runs_at_50_updates_per_second(self):
         # Speed never falls to 0, so every frame moves the car.
-        idle = sum(a[:2] == b[:2] for a, b in zip(self.trace, self.trace[1:]))
+        idle = sum(a[:2] == b[:2] for a, b in zip(self.motion, self.motion[1:]))
         self.assertEqual(idle, 0)
 
     def test_each_waypoint_is_reached_before_the_next(self):
         for (x, y, a), (*_, b) in zip(self.trace, self.trace[1:]):
             if a != b:
-                dist = abs(self.wp[a] - x) + abs(self.wp[a + WAYPOINTS] - y)
+                dist = X_LINES * abs(self.wp[a] - x) + abs(self.wp[a + WAYPOINTS] - y)
                 self.assertLessEqual(dist, TURN_LIMIT, f"waypoint {a} left from {x},{y}")
 
     def test_palette_shows_black_white_and_red(self):
@@ -97,6 +105,21 @@ class Circuit(unittest.TestCase):
         self.assertIn((True, False, False), seen, colours)
         self.assertIn((False, False, False), seen, colours)
         self.assertTrue(any(min(c) > 60 and max(c) - min(c) < 16 for c in colours), colours)
+
+    def test_visual_speed_is_the_same_in_the_eight_directions(self):
+        speeds = [((X_LINES * x) ** 2 + y ** 2) ** 0.5 for x, y in self.velocity]
+        self.assertLessEqual(max(speeds) / min(speeds), 1.02, speeds)
+        signs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
+        self.assertEqual([((x > 0) - (x < 0), (y > 0) - (y < 0)) for x, y in self.velocity], signs)
+
+    def test_car_moves_by_the_velocity_table(self):
+        speeds = set()
+        for (x0, y0, *_), (x, y, d, speed) in zip(self.motion, self.motion[1:]):
+            vx, vy = self.velocity[d]
+            self.assertEqual((x - x0, y - y0), (vx * speed, vy * speed))
+            speeds.add(speed)
+        self.assertLess(min(speeds), max(speeds), "the car never lifts")
+        self.assertEqual((min(speeds), max(speeds)), (CONST["MIN_SPEED"], CONST["MAX_SPEED"]))
 
     def test_screen_is_track_plus_one_car_without_trails(self):
         bad = [(x, y, hex(row[x])) for y, row in enumerate(self.screen) for x in range(80)
