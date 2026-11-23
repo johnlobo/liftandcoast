@@ -15,7 +15,7 @@ car_pause:: .db 0           ; 1 = paused
 ;; ---- Waypoints around a small rectangular track (centerline) ----
 ;; Track: outer (10,20)-(150,180), inner hole; centerline ~ 8 points.
 wp_count = 8
-wp_x:: .db 80, 130, 130, 130, 80, 30, 30, 30
+wp_x:: .db 40, 60, 60, 60, 40, 15, 15, 15
 wp_y:: .db 25, 25, 100, 170, 170, 170, 100, 25
 wp_idx:: .db 0
 
@@ -257,27 +257,27 @@ _skip_move:
 
     ;; clamp to screen
     ld a, (car_x)
-    cp #5
+    cp #10
     jr nc, _cx_lo_ok
-    ld a, #5
+    ld a, #10
     ld (car_x), a
 _cx_lo_ok:
     ld a, (car_x)
-    cp #155
+    cp #70
     jr c, _cx_hi_ok
-    ld a, #154
+    ld a, #69
     ld (car_x), a
 _cx_hi_ok:
     ld a, (car_y)
-    cp #5
+    cp #20
     jr nc, _cy_lo_ok
-    ld a, #5
+    ld a, #20
     ld (car_y), a
 _cy_lo_ok:
     ld a, (car_y)
-    cp #195
+    cp #180
     jr c, _cy_hi_ok
-    ld a, #194
+    ld a, #179
     ld (car_y), a
 _cy_hi_ok:
 
@@ -287,23 +287,23 @@ render:
     call fwk_video_clear_visible
 
     ;; draw track: outer rect road (pen 0x55) then inner hole grass (0x00)
-    ;; Outer: (10,20) w=140 h=160
+    ;; Outer: (10,20) w=60 h=160
     ld hl, #20
     ld c, #10
     call fwk_video_get_ptr
     ex de, hl
     ld b, #160
-    ld c, #140
+    ld c, #60
     ld a, #0x55
     call cpct_drawSolidBox_asm
 
-    ;; Inner hole: (40,50) w=80 h=100
-    ld hl, #50
-    ld c, #40
+    ;; Inner hole: (25,40) w=30 h=120
+    ld hl, #40
+    ld c, #25
     call fwk_video_get_ptr
     ex de, hl
-    ld b, #100
-    ld c, #80
+    ld b, #120
+    ld c, #30
     ld a, #0x00
     call cpct_drawSolidBox_asm
 
