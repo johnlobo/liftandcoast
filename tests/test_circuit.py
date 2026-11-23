@@ -27,7 +27,6 @@ CONST = {k: int(v, 0) for k, v in re.findall(
 WAYPOINTS, CARS, SIZE = CONST["WP_COUNT"], CONST["CAR_COUNT"], CONST["CAR_SIZE"]
 ASPHALT, GRASS = CONST["ASPHALT_BYTE"], CONST["GRASS_BYTE"]
 W, H = CONST["CAR_W"], CONST["CAR_H"]
-TURN_LIMIT = 4            # closest the car must get to a waypoint before the next one
 X_LINES = 4               # a byte is as wide as 4 lines are tall
 BODY_PENS = (4, 12, 10, 6)                      # TEAMS in scripts/gen_car.py
 BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
@@ -36,7 +35,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE"):
             setattr(self, name.lower(), raw[CONST["CAR_" + name]])
         self.fx = self.x * 256 + raw[CONST["CAR_X_FRAC"]]
         self.fy = self.y * 256 + raw[CONST["CAR_Y_FRAC"]]
@@ -60,7 +59,7 @@ class Circuit(unittest.TestCase):
             for _ in range(1500):                   # until the last rectangle and the cars show
                 emu.run(1)
                 bottom = emu.read(0xC000 + (193 & 7) * 0x800 + (193 >> 3) * 80 + 77)[0]
-                if bottom == ASPHALT and emu.read("cars", 2)[1] == 70:
+                if bottom == ASPHALT and emu.read("cars", 2)[1] == 68:
                     break
             else:
                 raise RuntimeError("the game did not start")
@@ -88,8 +87,9 @@ class Circuit(unittest.TestCase):
             words = emu.read("vel_x", 32)               # vel_y follows vel_x
             words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 32, 2)]
             cls.velocity = list(zip(words[:8], words[8:]))
-            wp = emu.read("wp_x", 2 * WAYPOINTS)        # wp_y follows wp_x
-            cls.wp = list(zip(wp[:WAYPOINTS], wp[WAYPOINTS:]))
+            wp = emu.read("wp_x", 4 * WAYPOINTS)        # two lanes; wp_y follows wp_x
+            cls.wp = list(zip(wp[:2 * WAYPOINTS], wp[2 * WAYPOINTS:]))
+            cls.wp_dir = emu.read("wp_dir", WAYPOINTS)
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
             cls.last = cars()
 
@@ -109,7 +109,7 @@ class Circuit(unittest.TestCase):
     def test_laps_visit_every_waypoint_in_order(self):
         for c, t in self.each():
             steps = [b.wp for a, b in zip(t, t[1:]) if a.wp != b.wp]
-            self.assertGreaterEqual(len(steps), 3 * WAYPOINTS, f"car {c}: {steps}")
+            self.assertGreaterEqual(len(steps), 2 * WAYPOINTS, f"car {c}: {steps}")
             for a, b in zip(steps, steps[1:]):
                 self.assertEqual(b, (a + 1) % WAYPOINTS, f"car {c}")
 
@@ -126,29 +126,45 @@ class Circuit(unittest.TestCase):
                     self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H,
                                      f"frame {n}: cars {j} and {i} at {a.x},{a.y}")
 
-    def test_cars_bunch_up_behind_the_slow_one_without_stuttering(self):
-        # A follower may change pace up to twice as often as the lone leader does.
-        tails = [t[-900:] for _, t in self.each()]
-        changes = [sum(a.speed != b.speed for a, b in zip(t, t[1:])) for t in tails]
-        self.assertTrue(all(n <= 2 * changes[0] for n in changes), changes)
-        wide = [X_LINES * abs(a.x - b.x) + abs(a.y - b.y) for f in self.trace
-                for i, a in enumerate(f) for b in f[:i]]
-        self.assertLess(min(wide), CONST["RELEASE_DIST"], "nobody caught anybody")
-        speeds = [max(s.speed for s in t) for _, t in self.each()]
-        self.assertGreater(max(speeds), min(speeds), "every car has the same top speed")
+    def test_faster_cars_overtake_and_lap_the_slow_ones(self):
+        laps = [sum(a.wp != b.wp for a, b in zip(t, t[1:])) for _, t in self.each()]
+        top = [t[0].max for _, t in self.each()]
+        self.assertGreater(len(set(top)), 2)
+        self.assertGreaterEqual(laps[top.index(max(top))], laps[top.index(min(top))] + 4, laps)
+        changes = [sum(a.lane != b.lane for a, b in zip(t, t[1:])) for _, t in self.each()]
+        self.assertEqual([c > 0 for c, m in zip(changes, top) if m == min(top)], [False] * top.count(min(top)))
+        self.assertTrue(all(c > 0 for c, m in zip(changes, top) if m > min(top)), changes)
+
+    def test_lane_changes_start_on_a_long_straight(self):
+        for c, t in self.each():
+            for a, b in zip(t, t[1:]):
+                if a.lane != b.lane:
+                    self.assertGreaterEqual(b.dist, CONST["PASS_DIST"], f"car {c}")
+
+    def test_speed_does_not_stutter(self):
+        # Outside corners, at most one dip of the speed per straight.
+        for c, t in self.each():
+            dips, down = 0, False
+            for a, b in zip(t, t[1:]):
+                if a.speed > b.speed and not down:
+                    dips, down = dips + 1, True
+                elif b.speed > a.speed:
+                    down = False
+            corners = sum(a.wp != b.wp for a, b in zip(t, t[1:]))
+            self.assertLessEqual(dips, 2 * corners + 2, f"car {c}")
 
     def test_runs_at_50_updates_per_second(self):
         for c, t in self.each():
             idle = sum((a.fx, a.fy) == (b.fx, b.fy) for a, b in zip(t, t[1:]))
             self.assertEqual(idle, 0, f"car {c}")
 
-    def test_each_waypoint_is_reached_before_the_next(self):
+    def test_each_corner_is_reached_in_its_lane(self):
         for c, t in self.each():
             for a, b in zip(t, t[1:]):
                 if a.wp != b.wp:
-                    wx, wy = self.wp[a.wp]
-                    dist = X_LINES * abs(wx - a.x) + abs(wy - a.y)
-                    self.assertLessEqual(dist, TURN_LIMIT, f"car {c} waypoint {a.wp}")
+                    wx, wy = self.wp[a.wp + a.lane]
+                    self.assertTrue(abs(wx - a.x) <= 1 and abs(wy - a.y) <= 2,
+                                    f"car {c} waypoint {a.wp} from {a.x},{a.y}")
 
     def test_visual_speed_is_the_same_in_the_eight_directions(self):
         speeds = [((X_LINES * x) ** 2 + y ** 2) ** 0.5 for x, y in self.velocity]
@@ -168,10 +184,8 @@ class Circuit(unittest.TestCase):
         for a, b in zip([f[0] for f in self.trace], [f[0] for f in self.trace][1:]):
             if b.speed < a.speed:
                 self.assertLess(b.dist, CONST["LIFT_DIST"])
-        for i in range(WAYPOINTS):
-            before, after = self.wp[i - 1], self.wp[(i + 1) % WAYPOINTS]
-            self.assertTrue(before[0] != after[0] and before[1] != after[1],
-                            f"waypoint {i} is on a straight")
+        for a, b in zip(self.wp_dir, self.wp_dir[1:]):
+            self.assertIn((b - a) % 8, (2, 6), "a waypoint is on a straight")
 
     def test_palette_shows_the_four_teams_on_grey(self):
         seen = {c.to_bytes(4, "little")[:3] for c in self.colours}

@@ -83,7 +83,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 ;; --- Lift and Coast -------------------------------------------------------
 
 .globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
-.globl cars, wp_x, wp_y, vel_x, vel_y, track_rects
+.globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y, track_rects
 
 ;; Solid Mode 0 bytes of the pens in assets/palette.json.
 GRASS_BYTE   = 0x00              ;; pen 0, black
@@ -115,17 +115,23 @@ CAR_DRAWN_DIR = 11
 CAR_SPRITES = 12                 ;; pointer to its 8 sprites
 CAR_FOLLOW = 14                  ;; FOLLOW_DIST, or RELEASE_DIST while following
 CAR_PACE = 15                    ;; cruising speed: its top one, or that of the car ahead
-CAR_SIZE = 16
+CAR_LANE = 16                    ;; LANE_RIGHT or LANE_LEFT: offset in wp_x and wp_y
+CAR_SHIFT = 17                   ;; 1 while changing lane (it occupies both)
+CAR_SIZE = 18
 CAR_COUNT = 4
 CAR_SPRITE_SET = 512             ;; 8 sprites of CAR_W * CAR_H bytes
 
 .macro CAR x, y, dir, max, wp, team
     .db 0, x, 0, y, dir, MIN_SPEED, max, wp, DIST_MAX, x, y, dir
     .dw game_car_sprites + CAR_SPRITE_SET * team
-    .db FOLLOW_DIST, max
+    .db FOLLOW_DIST, max, LANE_RIGHT, 0
 .endm
 
 WP_COUNT = 8
+LANE_RIGHT = 0
+LANE_LEFT = WP_COUNT
+LANE_TOGGLE = LANE_LEFT
+
 
 ;; On screen a byte is as wide as 4 lines are tall, so one step is worth the same
 ;; distance in every direction: x is y / 4 and diagonals by about 0.707 (within 2%).
@@ -135,10 +141,9 @@ VEL_X      = 32
 VEL_Y_DIAG = 91
 VEL_X_DIAG = 23
 
-;; Speeds are steps per frame (4 = 2 lines; more would break car_draw, which
-;; erases what a car uncovers by moving up to 1 byte and 2 lines). Distances are in lines,
-;; 4*|dx|+|dy|: the car lifts inside LIFT_DIST of a waypoint and reaches it inside
-;; TURN_DIST. At MIN_SPEED it moves 1 line, so it cannot jump over a waypoint.
+;; Speeds are steps per frame (4 = 2 lines). Above 7 a car would move more than
+;; 1 byte, which car_draw does not erase. Distances are in lines (1 byte = 4): the
+;; car lifts inside LIFT_DIST of its corner and turns inside TURN_DIST.
 MIN_SPEED = 2
 LIFT_DIST = 24
 ;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
@@ -148,10 +153,14 @@ LIFT_DIST = 24
 FOLLOW_DIST = 52
 RELEASE_DIST = 68
 CLOSE_DIST = 36
-TURN_DIST = 5                    ;; reached when the distance is below this
+TURN_DIST = 2                    ;; reached when the distance is below this
+;; Overtaking: at least this long to the corner, and no car within CLEAR_DIST
+;; (|dx|*4+|dy|, of which some 20 are the width of the lane) in the other lane.
+PASS_DIST = 64
+CLEAR_DIST = 80
 
 PALETTE_SIZE = 16
 DIST_MAX = 255                   ;; saturated distance in lines
 DIR_MASK = 7
 DIR_LEFT_FROM = 5                ;; from 5 eighths clockwise, turning left is shorter
-DIR_EAST = 2                     ;; W = E + 4; N = 0, S = 4
+DIR_WEST = 6                     ;; N and W decrease a coordinate, E and S increase it

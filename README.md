@@ -2,7 +2,7 @@
 
 Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
 Cuatro coches autónomos dan vueltas a un circuito: 8 waypoints (uno por curva), giran en 8 direcciones,
-levantan el pie antes de cada waypoint y no alcanzan al coche que llevan delante.
+levantan el pie antes de cada curva y adelantan por el otro carril a los más lentos.
 
 ```sh
 glasnost build      # compila a build/ (LIFTANDC.BIN, .CDT y .DSK)

@@ -4,28 +4,38 @@
 
 .area _DATA
 
-;; On the grid: a slow car leads, so the others catch it and follow.
+;; Starting grid. Cars of one lane must start FOLLOW_DIST or more apart: closer than
+;; 32 lines they would overlap in the corners, and nothing slows a car below MIN_SPEED.
 cars::
-    CAR 70, 120, 4, 3, 6, 0
-    CAR 70, 60, 4, 4, 6, 1
-    CAR 52, 14, 2, 4, 5, 2
-    CAR 49, 60, 0, 4, 4, 3
+    CAR 68, 120, 4, 3, 6, 0
+    CAR 68, 60, 4, 4, 6, 1
+    CAR 54, 23, 2, 3, 5, 2
+    CAR 52, 60, 0, 5, 4, 3
 
-ax:     .db 0                    ;; |target x - car x|, bytes
-ay:     .db 0                    ;; |target y - car y|, lines
-sign_x: .db 0                    ;; 1 when the target is to the left
-sign_y: .db 0                    ;; 1 when the target is above
-gap_min: .db 0                   ;; gap below which the car follows
-limit:  .db 0                    ;; top speed for this frame: corner, car very close
-pace:   .db 0                    ;; cruising speed for this frame
+main_dir: .db 0                  ;; direction of the straight being driven
+along:    .db 0                  ;; |target - position| along it, and 1 in
+along_s:  .db 0                  ;; along_s when the target is the smaller one
+cross:    .db 0                  ;; the same across it
+cross_s:  .db 0
+follows:  .db 0                  ;; 1 when some car ahead sets the pace
+gap_min:  .db 0                  ;; gap below which the car follows
+limit:    .db 0                  ;; top speed for this frame: corner, car very close
+pace:     .db 0                  ;; cruising speed for this frame
 
 .area _CODE
 
-;; One waypoint per corner, since the car lifts at every one: a lap with a U in the
-;; middle, right and left turns. The car must stay on the asphalt driving between
-;; these points.
-wp_x:: .db 5, 26, 26, 49, 49, 70, 70, 5
-wp_y:: .db 14, 14, 92, 92, 14, 14, 168, 168
+;; One waypoint per corner for each lane: the line of a car driving on the right
+;; of the straights, and then on the left. The two lines never cross, so cars can go
+;; side by side through corners.
+wp_x::
+    .db 8, 24, 24, 52, 52, 68, 68, 8
+    .db 3, 29, 29, 47, 47, 73, 73, 3
+wp_y::
+    .db 23, 23, 101, 101, 23, 23, 159, 159
+    .db 5, 5, 83, 83, 5, 5, 177, 177
+
+;; Direction of the straight that ends at each waypoint
+wp_dir:: .db 0, 2, 4, 2, 0, 2, 4, 6
 
 track_rects::
     TRACK_RECT 2, 4, 11, 190     ;; left straight
@@ -43,8 +53,9 @@ track_rects::
 vel_x:: .dw 0, VEL_X_DIAG, VEL_X, VEL_X_DIAG, 0, -VEL_X_DIAG, -VEL_X, -VEL_X_DIAG
 vel_y:: .dw -VEL_Y, -VEL_Y_DIAG, 0, VEL_Y_DIAG, VEL_Y, VEL_Y_DIAG, 0, -VEL_Y_DIAG
 
-;; Quadrant directions, indexed by sign_y * 2 + sign_x
-diag_dir: .db 3, 5, 1, 7
+;; Diagonal that corrects the position across a straight, by its direction and
+;; whether the target is the smaller coordinate: direction + sign.
+diag_dir: .db 1, 7, 3, 1, 3, 5, 5, 7
 
 _main::
     call fwk_project_init
@@ -59,7 +70,7 @@ _main::
 
 loop:
     call fwk_system_wait_frame
-    ld hl, #car_draw             ;; first, while the beam is in vertical blanking
+    ld hl, #car_draw             ;; first, ahead of the beam
     call cars_each
     ld hl, #car_drive
     call cars_each
@@ -191,38 +202,81 @@ car_ptr:
     ex de, hl
     ret
 
-;; Steer the car of IX towards its waypoint and set its speed (lift and coast).
+;; Steer the car of IX along its lane and set its speed (lift and coast).
 ;; Modified: AF,BC,DE,HL,IY
 car_drive:
     ld a, CAR_WP(ix)
+    ld hl, #wp_dir
+    call table_get
+    ld (main_dir), a
+    ld a, CAR_WP(ix)
+    add a, CAR_LANE(ix)
     ld hl, #wp_x
     call table_get
     ld e, CAR_X(ix)
     call axis_distance
-    ld (ax), a
-    ld a, c
-    ld (sign_x), a
+    ld b, a                      ;; B = |dx|, C = its sign
+    push bc
     ld a, CAR_WP(ix)
+    add a, CAR_LANE(ix)
     ld hl, #wp_y
     call table_get
     ld e, CAR_Y(ix)
     call axis_distance
-    ld (ay), a
-    ld a, c
-    ld (sign_y), a
-
-    ;; Distance in lines, 4*|dx| + |dy|, saturated at DIST_MAX
-    ld a, (ax)
+    ld d, a                      ;; D = |dy|, E = its sign
+    ld e, c
+    pop bc
+    ld a, (main_dir)
+    and #2
+    jr nz, _cd_horizontal
+    ;; Vertical straight: along y, across x
+    ld a, d
+    ld (along), a
+    ld a, e
+    ld (along_s), a
+    ld a, b
+    jr _cd_cross
+_cd_horizontal:
+    ld a, b                      ;; a byte is 4 lines wide
     add a, a
     jr c, _cd_far
     add a, a
-    jr c, _cd_far
-    ld b, a
-    ld a, (ay)
-    add a, b
-    jr nc, _cd_dist
+    jr nc, _cd_near
 _cd_far:
     ld a, #DIST_MAX
+_cd_near:
+    ld (along), a
+    ld a, c
+    ld (along_s), a
+    ld c, e
+    ld a, d
+    srl a                        ;; one line off is on the lane: diagonal steps are
+                                 ;; longer than a line and would jump over it
+_cd_cross:
+    ld (cross), a
+    ld a, c
+    ld (cross_s), a
+    ld a, (cross)
+    or a
+    jr nz, _cd_shifting
+    ld CAR_SHIFT(ix), a
+_cd_shifting:
+
+    ;; The target is passed when it is on the wrong side of the car
+    ld a, (main_dir)
+    or a
+    jr z, _cd_backwards
+    cp #DIR_WEST
+    ld a, #0
+    jr nz, _cd_side
+_cd_backwards:
+    ld a, #1
+_cd_side:
+    ld hl, #along_s
+    xor (hl)
+    ld a, (along)
+    jr z, _cd_dist
+    xor a
 _cd_dist:
     ld CAR_DIST(ix), a
     cp #TURN_DIST
@@ -234,8 +288,7 @@ _cd_dist:
     xor a
 _cd_store_wp:
     ld CAR_WP(ix), a
-    ld CAR_DIST(ix), #DIST_MAX
-    ret                          ;; same course this frame, new target next one
+    jp car_drive                 ;; turn in this frame, so as not to run wide
 
 _cd_speed:
     cp #LIFT_DIST
@@ -255,15 +308,25 @@ _cd_limit:
     ld a, (hl)
 _cd_target:
     cp CAR_SPEED(ix)
-    jr z, _cd_steer
+    jr z, _cd_pass
     jr c, _cd_lift
     inc CAR_SPEED(ix)
-    jr _cd_steer
+    jr _cd_pass
 _cd_lift:
     dec CAR_SPEED(ix)
+_cd_pass:
+    call overtake
 
-_cd_steer:
-    call wanted_dir
+    ;; Wanted direction: along the straight, or diagonal while off the lane
+    ld a, (cross)
+    or a
+    ld a, (main_dir)
+    jr z, _cd_turn
+    ld hl, #cross_s
+    add a, (hl)
+    ld hl, #diag_dir
+    call table_get
+_cd_turn:
     sub CAR_DIR(ix)
     and #DIR_MASK                ;; eighths of a turn clockwise
     ret z
@@ -277,9 +340,83 @@ _cd_right:
     ld CAR_DIR(ix), a
     ret
 
+;; Change lane when a slower car sets the pace, the straight is long enough and the
+;; other lane is clear. Modified: AF,BC,DE,HL,IY
+overtake:
+    ld a, (follows)
+    or a
+    ret z
+    ld a, (pace)
+    cp CAR_MAX(ix)
+    ret nc                       ;; it is not slower
+    ld a, CAR_DIST(ix)
+    cp #PASS_DIST
+    ret c
+    ld a, (cross)
+    or CAR_SHIFT(ix)
+    ret nz
+    ld a, (main_dir)
+    cp CAR_DIR(ix)
+    ret nz                       ;; still leaving the corner
+    ld iy, #cars
+    ld b, #CAR_COUNT
+_ov_car:
+    push bc
+    push ix
+    pop de
+    push iy
+    pop hl
+    or a
+    sbc hl, de
+    jr z, _ov_next               ;; itself
+    ld a, CAR_SHIFT(iy)
+    or a
+    jr nz, _ov_near
+    ld a, CAR_LANE(iy)
+    cp CAR_LANE(ix)
+    jr z, _ov_next               ;; in this lane: not in the way
+_ov_near:
+    call gap
+    cp #CLEAR_DIST
+    jr nc, _ov_next
+    pop bc
+    ret
+_ov_next:
+    ld de, #CAR_SIZE
+    add iy, de
+    pop bc
+    djnz _ov_car
+    ld a, CAR_LANE(ix)
+    xor #LANE_TOGGLE
+    ld CAR_LANE(ix), a
+    ld CAR_SHIFT(ix), #1
+    ret
+
+;; In: IX, IY = cars. Out: A = gap in lines, 4*|dx| + |dy|, saturated.
+;; Modified: F,BC,DE
+gap:
+    ld a, CAR_X(iy)
+    ld e, CAR_X(ix)
+    call axis_distance
+    add a, a
+    jr c, _gap_far
+    add a, a
+    jr c, _gap_far
+    ld b, a
+    ld a, CAR_Y(iy)
+    ld e, CAR_Y(ix)
+    call axis_distance
+    add a, b
+    ret nc
+_gap_far:
+    ld a, #DIST_MAX
+    ret
+
 ;; Lower pace, and limit when very close, to those of the cars ahead of IX.
 ;; Modified: AF,BC,DE,HL,IY
 traffic:
+    xor a
+    ld (follows), a
     ld a, CAR_FOLLOW(ix)
     ld (gap_min), a
     ld CAR_FOLLOW(ix), #FOLLOW_DIST
@@ -305,23 +442,21 @@ _tr_same:
     cp CAR_DIST(ix)
     jr nc, _tr_skip
 _tr_ahead:
-    ld a, CAR_X(iy)
-    ld e, CAR_X(ix)
-    call axis_distance
-    add a, a
-    jr c, _tr_skip
-    add a, a                     ;; a byte is 4 lines wide
-    jr c, _tr_skip
-    ld b, a
-    ld a, CAR_Y(iy)
-    ld e, CAR_Y(ix)
-    call axis_distance
-    add a, b
-    jr c, _tr_skip
+    ;; A car in the other lane is not in the way, unless one of the two is changing
+    ld a, CAR_LANE(iy)
+    cp CAR_LANE(ix)
+    jr z, _tr_gap
+    ld a, CAR_SHIFT(iy)
+    or CAR_SHIFT(ix)
+    jr z, _tr_skip
+_tr_gap:
+    call gap
     ld hl, #gap_min
     cp (hl)
     jr nc, _tr_skip
     ld CAR_FOLLOW(ix), #RELEASE_DIST
+    ld hl, #follows
+    ld (hl), #1
     ld c, a                      ;; gap
     ld a, (pace)
     cp CAR_PACE(iy)
@@ -344,44 +479,6 @@ _tr_skip:
     djnz _tr_car
     ret
 
-;; Out: A = direction (0..7) closest to the target. Modified: AF,BC,DE,HL
-;; An axis wins alone when it is at least twice the other one, both in lines (a
-;; byte is 4 lines wide): x when 4*ax >= 2*ay, y when ay >= 8*ax. Reduced to
-;; 2*ax >= ay and ay/8 >= ax, exact in 8 bits for any distance.
-wanted_dir:
-    ld a, (ax)
-    ld b, a
-    ld a, (ay)
-    ld c, a
-    ld a, b
-    add a, a
-    jr c, _wd_x                  ;; 2*ax > 255 >= ay
-    cp c
-    jr c, _wd_not_x
-_wd_x:
-    ld a, (sign_x)               ;; E = 2, W = 6
-    add a, a
-    add a, a
-    add a, #DIR_EAST
-    ret
-_wd_not_x:
-    ld a, c
-    srl a
-    srl a
-    srl a
-    cp b
-    jr c, _wd_diag
-    ld a, (sign_y)               ;; S = 4, N = 0
-    xor #1
-    add a, a
-    add a, a
-    ret
-_wd_diag:
-    ld a, (sign_y)
-    add a, a
-    ld hl, #sign_x
-    add a, (hl)
-    ld hl, #diag_dir
 ;; In: HL = table, A = index. Out: A = entry. Modified: F,DE,HL
 table_get:
     ld e, a
