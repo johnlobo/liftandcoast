@@ -19,7 +19,7 @@ HEADLESS = Path(os.environ.get("BLUEPIXEL_HEADLESS", PIXEL / "build/bluepixel-he
 ROMS = Path(os.environ.get("BLUEPIXEL_ROMS", PIXEL / "web/roms"))
 sys.path.insert(0, str(GLASNOST / "tools/glasnost"))
 
-FRAMES = int(os.environ.get("LAP_FRAMES", 1500))
+FRAMES = int(os.environ.get("LAP_FRAMES", 2400))
 CONST = {k: int(v, 0) for k, v in re.findall(
     r"^([A-Z_]+) *= *(0x[0-9A-Fa-f]+|\d+)", (PROJECT / "common.inc").read_text(), re.M)}
 WAYPOINTS = CONST["WP_COUNT"]
@@ -27,21 +27,18 @@ ASPHALT = CONST["ASPHALT_BYTE"]
 CAR_W, CAR_H = CONST["CAR_W"], CONST["CAR_H"]
 # Closest the car must get to a waypoint before heading for the next one.
 TURN_LIMIT = 4
-CAPTURES = 400                                  # frames checked on screen, a whole lap
+CAPTURES = 700                                  # frames checked on screen, a whole lap
 X_LINES = 4                                     # a byte is as wide as 4 lines are tall
 
 
-def asphalt(x, y):
-    def inside(name):
-        x0, y0, w, h = (CONST[f"{name}_{k}"] for k in "XYWH")
-        return x0 <= x < x0 + w and y0 <= y < y0 + h
-    return inside("TRACK") and not inside("INFIELD")
+def on_track(rects, x, y):
+    return any(rx <= x < rx + w and ry <= y < ry + h for rx, ry, w, h in rects)
 
 
-def screen_byte(x, y, car, sprite):
+def screen_byte(rects, x, y, car, sprite):
     if car[0] <= x < car[0] + CAR_W and car[1] <= y < car[1] + CAR_H:
         return sprite[(y - car[1]) * CAR_W + x - car[0]]
-    return ASPHALT if asphalt(x, y) else 0
+    return ASPHALT if on_track(rects, x, y) else CONST["GRASS_BYTE"]
 
 
 @unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
@@ -78,6 +75,11 @@ class Circuit(unittest.TestCase):
             words = emu.read("vel_x", 32)               # vel_y follows vel_x
             words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 32, 2)]
             cls.velocity = list(zip(words[:8], words[8:]))
+            cls.rects = []
+            table = emu.read("track_rects", 256)
+            while table[0]:
+                cls.rects.append(tuple(table[:4]))
+                table = table[4:]
             cls.wp = emu.read("wp_x", 2 * WAYPOINTS)   # wp_y follows wp_x
             cls.rgba = base64.b64decode(emu.capture()["data_base64"])
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
@@ -91,7 +93,7 @@ class Circuit(unittest.TestCase):
     def test_car_never_leaves_the_asphalt(self):
         for x, y, _ in self.trace:
             for cx, cy in ((x, y), (x + CAR_W - 1, y), (x, y + CAR_H - 1), (x + CAR_W - 1, y + CAR_H - 1)):
-                self.assertTrue(asphalt(cx, cy), f"car at {x},{y}")
+                self.assertTrue(on_track(self.rects, cx, cy), f"car at {x},{y}")
 
     def test_runs_at_50_updates_per_second(self):
         # Speed never falls to 0, so every frame moves the car.
@@ -158,7 +160,7 @@ class Circuit(unittest.TestCase):
 
     def test_screen_is_track_plus_one_car_without_trails(self):
         bad = [(x, y, hex(row[x])) for y, row in enumerate(self.screen) for x in range(80)
-               if row[x] != screen_byte(x, y, self.car, self.sprites[self.drawn_dir])]
+               if row[x] != screen_byte(self.rects, x, y, self.car, self.sprites[self.drawn_dir])]
         self.assertEqual(bad[:5], [])
 
 

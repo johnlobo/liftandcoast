@@ -24,10 +24,23 @@ sign_y: .db 0                    ;; 1 when the target is above
 
 .area _CODE
 
-;; Clockwise lap: one waypoint per corner, since the car lifts at every one. It must
-;; stay on the asphalt driving between these points.
-wp_x:: .db 60, 60, 15, 15
-wp_y:: .db 26, 158, 158, 26
+;; One waypoint per corner, since the car lifts at every one: a lap with a U in the
+;; middle, right and left turns. The car must stay on the asphalt driving between
+;; these points.
+wp_x:: .db 5, 26, 26, 49, 49, 70, 70, 5
+wp_y:: .db 14, 14, 92, 92, 14, 14, 168, 168
+
+track_rects::
+    TRACK_RECT 2, 4, 11, 190     ;; left straight
+    TRACK_RECT 2, 4, 32, 36      ;; top left
+    TRACK_RECT 23, 4, 11, 114    ;; U, way down
+    TRACK_RECT 23, 82, 34, 36    ;; U, bottom
+    TRACK_RECT 46, 4, 11, 114    ;; U, way up
+    TRACK_RECT 46, 4, 32, 36     ;; top right
+    TRACK_RECT 67, 4, 11, 190    ;; right straight
+    TRACK_RECT 2, 158, 38, 36    ;; bottom straight, in two halves
+    TRACK_RECT 40, 158, 38, 36
+    .db TRACK_END
 
 ;; 8.8 displacement of one speed step, per direction: N, NE, E, SE, S, SW, W, NW
 vel_x:: .dw 0, VEL_X_DIAG, VEL_X, VEL_X_DIAG, 0, -VEL_X_DIAG, -VEL_X, -VEL_X_DIAG
@@ -45,14 +58,7 @@ _main::
     ld a, #GRASS_BYTE
     call fwk_video_clear_visible
 
-    cpctm_screenPtr_asm de, VMEM, TRACK_X, TRACK_Y
-    ld bc, #(TRACK_H * 256 + TRACK_W)
-    ld a, #ASPHALT_BYTE
-    call cpct_drawSolidBox_asm
-    cpctm_screenPtr_asm de, VMEM, INFIELD_X, INFIELD_Y
-    ld bc, #(INFIELD_H * 256 + INFIELD_W)
-    ld a, #GRASS_BYTE
-    call cpct_drawSolidBox_asm
+    call track_draw
 
 loop:
     call fwk_system_wait_frame
@@ -60,6 +66,33 @@ loop:
     call car_drive
     call car_move
     jr loop
+
+;; Paint every asphalt rectangle. Modified: AF,BC,DE,HL
+track_draw:
+    ld hl, #track_rects
+_td_rect:
+    ld a, (hl)
+    or a
+    ret z
+    ld c, a                      ;; x
+    inc hl
+    ld e, (hl)                   ;; y
+    inc hl
+    push hl
+    ld l, e
+    ld h, #0
+    call fwk_video_get_ptr
+    ex de, hl                    ;; DE = screen address
+    pop hl
+    ld c, (hl)                   ;; width
+    inc hl
+    ld b, (hl)                   ;; height
+    inc hl
+    push hl
+    ld a, #ASPHALT_BYTE
+    call cpct_drawSolidBox_asm
+    pop hl
+    jr _td_rect
 
 ;; Erase the car at its drawn position and draw it at the current one. The
 ;; sprites are opaque and the car never leaves the asphalt.

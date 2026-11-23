@@ -83,31 +83,27 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 ;; --- Lift and Coast -------------------------------------------------------
 
 .globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
-.globl car_x, car_x_frac, car_y, car_y_frac, car_dir, car_speed, prev_x, prev_y, drawn_dir, wp_idx, wp_x, wp_y, vel_x, vel_y
+.globl car_x, car_x_frac, car_y, car_y_frac, car_dir, car_speed, prev_x, prev_y, drawn_dir, wp_idx, wp_x, wp_y, track_rects, vel_x, vel_y
 
 ;; Solid Mode 0 bytes of the pens in assets/palette.json.
 GRASS_BYTE   = 0x00              ;; pen 0, black
 ASPHALT_BYTE = 0x0C              ;; pen 2, white
 
-;; Track and infield rectangles: x and width in bytes (width <= 64, the limit of
-;; cpct_drawSolidBox_asm), y and height in lines.
-TRACK_X = 10
-TRACK_Y = 20
-TRACK_W = 60
-TRACK_H = 160
-INFIELD_X = 25
-INFIELD_Y = 48
-INFIELD_W = 30
-INFIELD_H = 104
+;; The track is a table of asphalt rectangles (track_rects in main.s). Straights
+;; are two cars wide: 11 bytes the vertical ones, 36 lines the horizontal ones.
+.macro TRACK_RECT x, y, w, h     ;; bytes, lines; w <= 64 (cpct_drawSolidBox_asm)
+    .db x, y, w, h
+.endm
+TRACK_END = 0                    ;; a first byte of 0 ends the table
 
 CAR_W = 4                        ;; bytes
 CAR_H = 16                       ;; lines
-CAR_START_X = 60
-CAR_START_Y = 100
+CAR_START_X = 70
+CAR_START_Y = 60
 CAR_START_DIR = 4                ;; S; directions run clockwise, 0 = N
-CAR_START_WP = 1                 ;; waypoint ahead of the start
+CAR_START_WP = 6                 ;; waypoint ahead of the start
 
-WP_COUNT = 4
+WP_COUNT = 8
 
 ;; On screen a byte is as wide as 4 lines are tall, so one step is worth the same
 ;; distance in every direction: x is y / 4 and diagonals by about 0.707 (within 2%).
@@ -125,7 +121,6 @@ MIN_SPEED = 2
 LIFT_DIST = 24
 TURN_DIST = 5                    ;; reached when the distance is below this
 
-VMEM = 0xC000
 PALETTE_SIZE = 16
 DIST_MAX = 255                   ;; saturated distance in lines
 DIR_MASK = 7
