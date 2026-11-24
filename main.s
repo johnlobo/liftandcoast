@@ -7,10 +7,10 @@
 ;; Starting grid. Cars of one lane must start FOLLOW_DIST or more apart: closer than
 ;; 24 lines they would overlap in the corners, and nothing slows a car below MIN_SPEED.
 cars::
-    CAR 67, 100, 8, 4, 6, 0
-    CAR 67, 56, 8, 4, 6, 1
-    CAR 55, 32, 4, 4, 5, 2
-    CAR 53, 70, 0, 4, 4, 3
+    CAR 67, 100, 8, 4, 6, 0, 0, 1
+    CAR 67, 56, 8, 4, 6, 1, 8, 0
+    CAR 55, 32, 4, 4, 5, 2, 8, 0
+    CAR 53, 70, 0, 4, 4, 3, 0, 1
 
 main_dir: .db 0                  ;; direction of the straight being driven
 along:    .db 0                  ;; |target - position| along it, and 1 in
@@ -41,6 +41,13 @@ wp_y::
 
 ;; Direction of the straight that ends at each waypoint
 wp_dir:: .db 0, 4, 8, 4, 0, 4, 8, 12
+
+;; Top speed through the corner of each waypoint: the U is slow, the outside fast
+corner_speed:: .db 4, 3, 2, 2, 3, 4, 5, 5
+
+;; Distance below which the arc begins, by speed: what the arc advances along the
+;; straight, plus the mean delay, half the movement of a frame
+turn_dist:: .db 22, 22, 22, 22, 23, 24, 24, 23, 25
 
 track_rects::
     TRACK_RECT 1, 2, 13, 196     ;; left straight
@@ -297,25 +304,35 @@ car_drive:
     jr _cd_cross
 _cd_horizontal:
     ld a, b                      ;; a byte is 4 lines wide
+    cp #X_FAR
+    ld h, #DIST_MAX
+    jr nc, _cd_far
     add a, a
-    jr c, _cd_far
     add a, a
-    jr nc, _cd_near
-_cd_far:
-    ld a, #DIST_MAX
-_cd_near:
+    add a, #X_CENTRE
     ld h, a
+    ld a, CAR_X_FRAC(ix)         ;; and the fraction, in lines
+    rlca
+    rlca
+    and #3
+    ld l, a
     ld a, (main_dir)
     cp #DIR_WEST
     ld a, h
-    jr nz, _cd_along
-    ld a, CAR_X_FRAC(ix)
-    cp #X_WEST_FRAC
-    ld a, h
-    jr c, _cd_along
-    add a, #X_ROUND
+    jr z, _cd_west
+    dec a                        ;; the fraction is rounded down
+    sub l                        ;; 4 * |dx| + 1 - fraction
     jr nc, _cd_along
-    ld a, #DIST_MAX
+    xor a
+    jr _cd_along
+_cd_west:
+    add a, l                     ;; 4 * |dx| - 2 + fraction
+    sub #(X_CENTRE * 2)
+    jr nc, _cd_along
+    xor a
+    jr _cd_along
+_cd_far:
+    ld a, h
 _cd_along:
     ld (along), a
     ld a, c
@@ -351,7 +368,13 @@ _cd_side:
     xor a
 _cd_dist:
     ld CAR_DIST(ix), a
-    cp #TURN_DIST
+    ld c, a
+    ld a, CAR_SPEED(ix)
+    ld hl, #turn_dist
+    call table_get
+    ld b, a
+    ld a, c
+    cp b
     jr nc, _cd_speed
     ld a, CAR_WP(ix)
     inc a
@@ -371,15 +394,26 @@ _cd_speed:
     jr nz, _cd_lift_zone
     ld CAR_FROM(ix), a
 _cd_lift_zone:
-    cp #LIFT_DIST
-    ld a, #CORNER_SPEED
-    jr c, _cd_limit
-    ld b, a
+    ld c, a
     ld a, CAR_TURN(ix)
     or a
-    ld a, b
-    jr nz, _cd_limit
+    ld a, CAR_WP(ix)
+    jr nz, _cd_turning
+    ld a, #LIFT_DIST
+    add a, CAR_LIFT(ix)
+    ld b, a
+    ld a, c
+    cp b
     ld a, #DIST_MAX
+    jr nc, _cd_limit             ;; the corner ahead is still far
+    ld a, CAR_WP(ix)
+    jr _cd_corner
+_cd_turning:
+    dec a                        ;; in the arc only the corner it is in counts
+    and #(WP_COUNT - 1)
+_cd_corner:
+    ld hl, #corner_speed
+    call table_get
 _cd_limit:
     ld (limit), a
     call top_speed
@@ -395,6 +429,12 @@ _cd_target:
     cp CAR_SPEED(ix)
     jr z, _cd_pass
     jr c, _cd_lift
+    ld a, CAR_TURN(ix)           ;; no acceleration in the arc
+    or a
+    jr nz, _cd_pass
+    ld a, (fwk_system_frame_count)
+    and CAR_EXIT(ix)
+    jr nz, _cd_pass
     inc CAR_SPEED(ix)
     jr _cd_pass
 _cd_lift:

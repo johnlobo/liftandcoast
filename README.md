@@ -4,6 +4,8 @@ Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-bet
 Cuatro coches autónomos dan vueltas a un circuito: 8 waypoints (uno por curva), giran en arco con 16 direcciones,
 levantan el pie antes de cada curva y adelantan por otro de los tres carriles gracias al rebufo.
 El ritmo de cada coche varía en cada vuelta.
+Cada curva tiene su velocidad (`corner_speed` en `main.s`) y cada coche su carácter: frena tarde o sale mejor
+(los dos últimos campos de `CAR`).
 
 ```sh
 glasnost build      # compila a build/ (LIFTANDC.BIN, .CDT y .DSK)

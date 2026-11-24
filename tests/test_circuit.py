@@ -36,7 +36,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "LIFT", "EXIT"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fx = self.x * 256 + raw[CONST["CAR_X_FRAC"]]
         self.fy = self.y * 256 + raw[CONST["CAR_Y_FRAC"]]
@@ -114,6 +114,7 @@ class Circuit(unittest.TestCase):
             wp = emu.read("wp_x", 6 * WAYPOINTS)        # three lanes; wp_y follows wp_x
             cls.wp = list(zip(wp[:3 * WAYPOINTS], wp[3 * WAYPOINTS:]))
             cls.wp_dir = emu.read("wp_dir", WAYPOINTS)
+            cls.corner_speed = emu.read("corner_speed", WAYPOINTS)
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
             cls.last = cars()
             saved = emu.save()
@@ -223,7 +224,9 @@ class Circuit(unittest.TestCase):
                 if a.lane == b.lane:
                     continue
                 self.assertEqual(b.shift, 1, f"car {c} frame {n}")
-                end = next(k for k in range(n + 1, len(t)) if not t[k].shift)
+                end = next((k for k in range(n + 1, len(t)) if not t[k].shift), None)
+                if end is None:
+                    continue                        # the trace ends during the change
                 wx, wy = self.wp[b.wp + b.lane]
                 off = abs(wx - t[end].x) if self.wp_dir[b.wp] in (0, 8) else abs(wy - t[end].y) // 2
                 self.assertEqual(off, 0, f"car {c} frame {n}: mark dropped off its lane")
@@ -277,7 +280,7 @@ class Circuit(unittest.TestCase):
                     along, across = X_LINES * abs(wx - a.x), abs(wy - a.y)
                     if self.wp_dir[a.wp] in (0, 8):
                         along, across = across, along
-                    self.assertTrue(along <= CONST["TURN_DIST"] + 4 and across <= X_LINES,
+                    self.assertTrue(along <= 25 + X_LINES and across <= X_LINES,
                                     f"car {c} waypoint {a.wp} from {a.x},{a.y}")
 
     def test_corners_are_wide_arcs_at_corner_speed(self):
@@ -290,14 +293,44 @@ class Circuit(unittest.TestCase):
                 done = next(k for k in range(n, n + 60) if t[k].dir == new)
                 end, start = t[done - 1], t[n - 1]
                 for side in (X_LINES * abs(end.fx - start.fx), abs(end.fy - start.fy)):
-                    self.assertTrue(20 <= side / 256 <= 23, f"car {c} frame {n}: {side / 256}")
+                    self.assertTrue(20 <= side / 256 <= 24.5, f"car {c} frame {n}: {side / 256}")
                 self.assertFalse(t[n].shift, f"car {c} frame {n} turns while changing lane")
                 after = [s for s in t[done:done + 12] if s.lane == t[done].lane and s.wp == t[done].wp]
                 self.assertTrue(all(s.dir == new for s in after), f"car {c} frame {n} wiggles")
                 turned = [t[k].dir for k in range(n, done + 1)]
                 step = 1 if (new - old) % 16 == 4 else -1
                 self.assertEqual(sorted(set((d - old) * step % 16 for d in turned)), [1, 2, 3, 4], f"car {c} frame {n}")
-                self.assertTrue(all(t[k].speed <= CONST["CORNER_SPEED"] for k in range(n, done)), f"car {c} frame {n}")
+                self.assertTrue(all(t[k].speed <= self.corner_speed[t[n - 1].wp] for k in range(n, done)), f"car {c} frame {n}")
+
+    def test_corners_are_fast_and_slow(self):
+        self.assertGreaterEqual(len(set(self.corner_speed)), 3)
+        self.assertTrue(all(CONST["MIN_SPEED"] <= v <= 5 for v in self.corner_speed), self.corner_speed)
+        seen = {}                                   # fastest arc in each corner
+        for c, t in self.each():
+            for a, b in zip(t, t[1:]):
+                if a.wp != b.wp:
+                    seen[a.wp] = max(seen.get(a.wp, 0), b.speed)
+        self.assertEqual([seen[i] for i in range(WAYPOINTS)], list(self.corner_speed))
+
+    def test_cars_do_not_accelerate_in_the_arc(self):
+        for c, t in self.each():
+            for n, (a, b) in enumerate(zip(t, t[1:])):
+                if a.turn and b.turn:
+                    self.assertLessEqual(b.speed, a.speed, f"car {c} frame {n}")
+
+    def test_characters_trade_braking_for_exit(self):
+        # Latest brakers get away slower: they accelerate one frame in EXIT + 1.
+        traits = {(t[0].lift, t[0].exit) for c, t in self.each()}
+        self.assertGreaterEqual(len(traits), 2)
+        for c, t in self.each():
+            ups = [n for n, (a, b) in enumerate(zip(t, t[1:])) if b.speed > a.speed]
+            self.assertGreater(len(ups), 20)
+            self.assertEqual(len({n % (t[0].exit + 1) for n in ups}), 1, f"car {c}")
+            lifts = [a.dist for a, b in zip(t, t[1:]) if b.speed < a.speed and not b.turn and a.wp == b.wp
+                     and b.speed >= self.corner_speed[b.wp]
+                     and CONST["LIFT_DIST"] <= b.dist < CONST["LIFT_DIST"] + 8]
+            if t[0].exit == 0:
+                self.assertGreater(len(lifts), 20, f"car {c} never lifts early")
 
     def test_visual_speed_is_the_same_in_the_sixteen_headings(self):
         speeds = [((X_LINES * x) ** 2 + y ** 2) ** 0.5 for x, y in self.velocity]
@@ -319,7 +352,7 @@ class Circuit(unittest.TestCase):
                 alone = all(X_LINES * abs(o.x - b.x) + abs(o.y - b.y) > 160
                             for n, o in enumerate(g) if n != c)
                 if alone and b.speed < a.speed and a.speed <= b.top:
-                    self.assertLess(b.dist, CONST["LIFT_DIST"], f"frame {k} car {c}")
+                    self.assertLess(b.dist, CONST["LIFT_DIST"] + b.lift, f"frame {k} car {c}")
         for a, b in zip(self.wp_dir, self.wp_dir[1:]):
             self.assertIn((b - a) % 16, (4, 12), "a waypoint is on a straight")
 

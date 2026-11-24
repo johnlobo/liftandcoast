@@ -85,6 +85,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
 .globl game_corner_inner, game_corner_outer
 .globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y, track_rects, track_corners
+.globl corner_speed, turn_dist, fwk_system_frame_count
 
 ;; Solid Mode 0 bytes of the pens in assets/palette.json.
 GRASS_BYTE   = 0x00              ;; pen 0, black
@@ -144,14 +145,16 @@ CAR_SLIP = 19                    ;; frames of slipstream left
 CAR_TOP = 20                     ;; top speed now: CAR_MAX + CAR_FORM + slipstream
 CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not set yet
 CAR_TURN = 22                    ;; speed steps left of the arc of a corner
-CAR_SIZE = 23
+CAR_LIFT = 23                    ;; lines it lifts before LIFT_DIST: 0 = the latest braker
+CAR_EXIT = 24                    ;; it accelerates in frames whose count and this is 0: 0 = the best
+CAR_SIZE = 25
 CAR_COUNT = 4
 CAR_SPRITE_SET = 576             ;; 16 sprites of CAR_W * CAR_H bytes
 
-.macro CAR x, y, dir, max, wp, team
+.macro CAR x, y, dir, max, wp, team, lift, exit
     .db 0, x, 0, y, dir, MIN_SPEED, max, wp, DIST_MAX, x, y, dir
     .dw game_car_sprites + CAR_SPRITE_SET * team
-    .db FOLLOW_DIST, max, LANE_RIGHT, 0, 0, 0, max, 0, 0
+    .db FOLLOW_DIST, max, LANE_RIGHT, 0, 0, 0, max, 0, 0, lift, exit
 .endm
 
 WP_COUNT = 8
@@ -174,10 +177,10 @@ VEL_X_3    = 30
 
 ;; Speeds are steps per frame (4 = 2 lines). Above 8 a car would move more than
 ;; 1 byte, which car_draw does not erase. Distances are in lines (1 byte = 4): the
-;; car lifts inside LIFT_DIST of its corner and turns inside TURN_DIST.
+;; car lifts inside LIFT_DIST + CAR_LIFT of its corner, enough to brake from 8 to 2 before
+;; it turns, inside the turn_dist of its speed.
 MIN_SPEED = 2
-CORNER_SPEED = 3
-LIFT_DIST = 38
+LIFT_DIST = 42
 ;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
 ;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
 ;; or the speed flickers). It slows with the car ahead only inside CLOSE_DIST, so
@@ -185,17 +188,16 @@ LIFT_DIST = 38
 FOLLOW_DIST = 40
 RELEASE_DIST = 56
 CLOSE_DIST = 28
-TURN_DIST = 22                   ;; the arc begins when the distance is below this
-;; A corner is an arc: 3 headings, TURN_HOLD speed steps each, at CORNER_SPEED or less.
-;; It advances TURN_HOLD lines (1 step is half a line) along both straights: its radius.
-;; The car begins it up to 1.5 lines late, hence TURN_DIST = TURN_HOLD + 1.
-;; x is rounded down, so going west it reads up to 1 byte near: add X_ROUND lines
-;; until the fraction is below X_WEST_FRAC. The arc then ends inside the lane's byte.
-X_ROUND = 4
-X_WEST_FRAC = 0xD0
+;; A corner is an arc: 3 headings, TURN_HOLD speed steps each, without accelerating.
+;; It advances TURN_HOLD / 2 * (0.92 + 0.71 + 0.38) = 21 lines along both straights, its
+;; radius (1 step is half a line; the sum is of the cosines of 22.5, 45 and 67.5). Each corner has its top speed (corner_speed in main.s).
+;; The distance along x includes the fraction and aims at the centre of the byte, so
+;; that rounding x down leaves the car in the byte of its lane.
+X_CENTRE = 2                     ;; lines
+X_FAR = 63                       ;; bytes; farther than this the distance saturates
 CROSS_FAR = 2                    ;; off the lane by this or more (bytes, or pairs of lines)
                                  ;; it steers 45 degrees to it, else 22.5
-TURN_HOLD = 21                   ;; a multiple of CORNER_SPEED, for even headings
+TURN_HOLD = 21                   ;; turn_dist in main.s depends on it
 TURN_STEPS = TURN_HOLD * 3
 ;; Overtaking: at least this long to the corner, and no car within CLEAR_DIST
 ;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
