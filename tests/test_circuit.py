@@ -48,6 +48,28 @@ def mode0_pens(byte):
     return pen(byte), pen(byte << 1 & 0xFF)
 
 
+# Rounded corners: vertex and side of the arc's centre (right, below).
+RADIUS = 24               # lines
+# Outer ones are grass beyond the arc; inner ones, asphalt.
+OUTER = [(1, 2, 1, 1), (36, 2, 0, 1), (23, 122, 1, 0), (57, 122, 0, 0), (44, 2, 1, 1), (79, 2, 0, 1),
+         (79, 198, 0, 0), (1, 198, 1, 0)]
+INNER = [(14, 46, 1, 1), (23, 46, 0, 1), (36, 78, 1, 0), (44, 78, 0, 0), (57, 46, 1, 1), (66, 46, 0, 1),
+         (66, 154, 0, 0), (14, 154, 1, 0)]
+
+
+def ground(rects):
+    """200 rows of 160 booleans: the pixel is asphalt."""
+    rows = [[any(x <= px // 2 < x + w and y <= py < y + h for x, y, w, h in rects)
+             for px in range(160)] for py in range(200)]
+    for corners, width, asphalt in ((OUTER, 12, False), (INNER, 8, True)):
+        for x, y, right, below in corners:
+            for i in range(width):
+                for j in range(RADIUS):
+                    if (RADIUS - 2 * i - 1) ** 2 + (RADIUS - j - .5) ** 2 > RADIUS ** 2:
+                        rows[y + j if below else y - 1 - j][2 * x + i if right else 2 * x - 1 - i] = asphalt
+    return rows
+
+
 @unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
 class Circuit(unittest.TestCase):
     @classmethod
@@ -57,10 +79,10 @@ class Circuit(unittest.TestCase):
             emu.load(PROJECT / "build/liftandcoast.dsk", PROJECT / "build/obj/liftandcoast.noi")
             emu.run(150)
             emu.call("input.text", {"text": 'run"liftandc\n'})
-            for _ in range(1500):                   # until the last rectangle and the cars show
+            for _ in range(1500):                   # until the cars move
                 emu.run(1)
-                bottom = emu.read(0xC000 + (193 & 7) * 0x800 + (193 >> 3) * 80 + 77)[0]
-                if bottom == ASPHALT and emu.read("cars", 2)[1] == 67:
+                record = emu.read("cars", 4)        # the first car has left its place
+                if record[1] == 67 and 90 < record[3] < 100:
                     break
             else:
                 raise RuntimeError("the game did not start")
@@ -85,6 +107,7 @@ class Circuit(unittest.TestCase):
             while table[0]:
                 cls.rects.append(tuple(table[:4]))
                 table = table[4:]
+            cls.ground = ground(cls.rects)
             words = emu.read("vel_x", 64)               # vel_y follows vel_x
             words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 64, 2)]
             cls.velocity = list(zip(words[:16], words[16:]))
@@ -140,7 +163,8 @@ class Circuit(unittest.TestCase):
             yield c, [frame[c] for frame in self.trace]
 
     def on_track(self, x, y):
-        return any(rx <= x < rx + w and ry <= y < ry + h for rx, ry, w, h in self.rects)
+        """The whole box of a car at x, y is asphalt."""
+        return all(all(self.ground[cy][2 * x:2 * (x + W)]) for cy in range(y, y + H))
 
     def test_laps_visit_every_waypoint_in_order(self):
         for c, t in self.each():
@@ -152,8 +176,7 @@ class Circuit(unittest.TestCase):
     def test_cars_never_leave_the_asphalt(self):
         for c, t in self.each():
             for x, y in {(s.x, s.y) for s in t}:
-                for cx, cy in ((x, y), (x + W - 1, y), (x, y + H - 1), (x + W - 1, y + H - 1)):
-                    self.assertTrue(self.on_track(cx, cy), f"car {c} at {x},{y}")
+                self.assertTrue(self.on_track(x, y), f"car {c} at {x},{y}")
 
     def test_cars_never_overlap(self):
         for n, frame in enumerate(self.trace):
@@ -210,7 +233,7 @@ class Circuit(unittest.TestCase):
             for a, b in zip(t, t[1:]):
                 if a.lane != b.lane:
                     self.assertGreaterEqual(b.dist, CONST["PASS_DIST"], f"car {c}")
-                    self.assertGreaterEqual(b.frm - b.dist, 32, f"car {c}")
+                    self.assertGreaterEqual(b.frm - b.dist, 24, f"car {c}")
 
     def test_speed_does_not_stutter(self):
         # Outside corners, at most one dip of the speed per straight.
@@ -231,8 +254,7 @@ class Circuit(unittest.TestCase):
                     for b in frame[:i]:
                         self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"{tops} frame {n}")
                     self.assertTrue(CONST["MIN_SPEED"] <= a.speed <= 8, f"{tops} frame {n}")
-                    for cx, cy in ((a.x, a.y), (a.x + W - 1, a.y), (a.x, a.y + H - 1), (a.x + W - 1, a.y + H - 1)):
-                        self.assertTrue(self.on_track(cx, cy), f"{tops} frame {n}")
+                    self.assertTrue(self.on_track(a.x, a.y), f"{tops} frame {n}: {a.x},{a.y}")
 
     def test_four_cars_on_the_top_straight_beat_the_beam(self):
         for n, (frame, reds) in enumerate(self.abreast[2:]):
@@ -258,21 +280,24 @@ class Circuit(unittest.TestCase):
                     self.assertTrue(along <= CONST["TURN_DIST"] + 4 and across <= X_LINES,
                                     f"car {c} waypoint {a.wp} from {a.x},{a.y}")
 
-    def test_corners_are_arcs_at_minimum_speed(self):
-        # The heading takes TURN_FRAMES to go from one straight to the next.
+    def test_corners_are_wide_arcs_at_corner_speed(self):
+        # The heading goes from one straight to the next over 20 lines along each.
         for c, t in self.each():
-            for n in range(1, len(t) - 20):
+            for n in range(1, len(t) - 80):
                 if t[n].wp == t[n - 1].wp:
                     continue
                 old, new = self.wp_dir[t[n - 1].wp], self.wp_dir[t[n].wp]
-                done = next(k for k in range(n, n + 20) if t[k].dir == new)
-                self.assertGreaterEqual(done - n, 11, f"car {c} frame {n}")
+                done = next(k for k in range(n, n + 60) if t[k].dir == new)
+                end, start = t[done - 1], t[n - 1]
+                for side in (X_LINES * abs(end.fx - start.fx), abs(end.fy - start.fy)):
+                    self.assertTrue(20 <= side / 256 <= 23, f"car {c} frame {n}: {side / 256}")
+                self.assertFalse(t[n].shift, f"car {c} frame {n} turns while changing lane")
                 after = [s for s in t[done:done + 12] if s.lane == t[done].lane and s.wp == t[done].wp]
                 self.assertTrue(all(s.dir == new for s in after), f"car {c} frame {n} wiggles")
                 turned = [t[k].dir for k in range(n, done + 1)]
                 step = 1 if (new - old) % 16 == 4 else -1
                 self.assertEqual(sorted(set((d - old) * step % 16 for d in turned)), [1, 2, 3, 4], f"car {c} frame {n}")
-                self.assertTrue(all(t[k].speed == CONST["MIN_SPEED"] for k in range(n, done)), f"car {c} frame {n}")
+                self.assertTrue(all(t[k].speed <= CONST["CORNER_SPEED"] for k in range(n, done)), f"car {c} frame {n}")
 
     def test_visual_speed_is_the_same_in_the_sixteen_headings(self):
         speeds = [((X_LINES * x) ** 2 + y ** 2) ** 0.5 for x, y in self.velocity]
@@ -320,7 +345,8 @@ class Circuit(unittest.TestCase):
         bad = []
         for y, row in enumerate(self.screen):
             for x in range(80):
-                want = ASPHALT if self.on_track(x, y) else GRASS
+                left, right = self.ground[y][2 * x:2 * x + 2]
+                want = (ASPHALT & 0xAA if left else GRASS) | (ASPHALT & 0x55 if right else GRASS)
                 for car, art in zip(self.last, self.sprites):
                     if 0 <= x - car.prev_x < W and 0 <= y - car.prev_y < H:
                         want = art[car.drawn_dir][(y - car.prev_y) * W + x - car.prev_x]

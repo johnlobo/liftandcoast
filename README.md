@@ -15,6 +15,9 @@ glasnost config --title "OTRO TITULO"   # cambia título, vídeo o memoria exten
 `python3 -m unittest discover -s tests -v` (tras compilar) juega en BluePixel headless y
 comprueba vueltas completas, coche siempre en asfalto, 50 pasos por segundo y pantalla limpia.
 
+Las esquinas redondeadas de la pista salen de `scripts/gen_corners.py` (`corner_*.png`) y se colocan
+en la tabla `track_corners` de `main.s`.
+
 Los sprites del coche salen de `scripts/gen_car.py`, que escribe `assets/src/car.png`
 (16 direcciones de 6x12 píxeles). Para cambiarlos: edita el script o el PNG y ejecuta
 `glasnost build`, que regenera `assets/generated/`. El script sobrescribe el PNG.

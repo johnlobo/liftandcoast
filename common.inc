@@ -83,7 +83,8 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 ;; --- Lift and Coast -------------------------------------------------------
 
 .globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
-.globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y, track_rects
+.globl game_corner_inner, game_corner_outer
+.globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y, track_rects, track_corners
 
 ;; Solid Mode 0 bytes of the pens in assets/palette.json.
 GRASS_BYTE   = 0x00              ;; pen 0, black
@@ -95,6 +96,27 @@ ASPHALT_BYTE = 0x0C              ;; pen 2, white
     .db x, y, w, h
 .endm
 TRACK_END = 0                    ;; a first byte of 0 ends the table
+
+;; Rounded corners, drawn over the rectangles (track_corners in main.s). x, y is the
+;; corner of the track, at the side of the tile told by the quadrant.
+CORNER_INNER_W = 4               ;; bytes; radius 24 lines, cut to this width
+CORNER_INNER_H = 24
+CORNER_OUTER_W = 6               ;; radius 24 lines
+CORNER_OUTER_H = 24
+NW = 0
+NE = 1
+SW = 2
+SE = 3
+.macro CORNER x, y, quadrant, w, h, tiles
+    .db x - ((quadrant & 1) * w), y - ((quadrant >> 1) * h), w, h
+    .dw tiles + (quadrant * w * h)
+.endm
+.macro CORNER_INNER x, y, quadrant
+    CORNER x, y, quadrant, CORNER_INNER_W, CORNER_INNER_H, game_corner_inner
+.endm
+.macro CORNER_OUTER x, y, quadrant
+    CORNER x, y, quadrant, CORNER_OUTER_W, CORNER_OUTER_H, game_corner_outer
+.endm
 
 CAR_W = 3                        ;; bytes
 CAR_H = 12                       ;; lines
@@ -121,7 +143,7 @@ CAR_FORM = 18                    ;; -1, 0 or 1 on top of CAR_MAX, drawn every la
 CAR_SLIP = 19                    ;; frames of slipstream left
 CAR_TOP = 20                     ;; top speed now: CAR_MAX + CAR_FORM + slipstream
 CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not set yet
-CAR_TURN = 22                    ;; frames left of the arc of a corner
+CAR_TURN = 22                    ;; speed steps left of the arc of a corner
 CAR_SIZE = 23
 CAR_COUNT = 4
 CAR_SPRITE_SET = 576             ;; 16 sprites of CAR_W * CAR_H bytes
@@ -154,7 +176,8 @@ VEL_X_3    = 30
 ;; 1 byte, which car_draw does not erase. Distances are in lines (1 byte = 4): the
 ;; car lifts inside LIFT_DIST of its corner and turns inside TURN_DIST.
 MIN_SPEED = 2
-LIFT_DIST = 30
+CORNER_SPEED = 3
+LIFT_DIST = 38
 ;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
 ;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
 ;; or the speed flickers). It slows with the car ahead only inside CLOSE_DIST, so
@@ -162,27 +185,28 @@ LIFT_DIST = 30
 FOLLOW_DIST = 40
 RELEASE_DIST = 56
 CLOSE_DIST = 28
-TURN_DIST = 9                    ;; the arc begins when the distance is below this
-;; A corner is an arc: 3 headings, TURN_HOLD frames each, at MIN_SPEED. It advances
-;; 2 * TURN_HOLD lines along both straights, that is, TURN_DIST - 1.
+TURN_DIST = 22                   ;; the arc begins when the distance is below this
+;; A corner is an arc: 3 headings, TURN_HOLD speed steps each, at CORNER_SPEED or less.
+;; It advances TURN_HOLD lines (1 step is half a line) along both straights: its radius.
+;; The car begins it up to 1.5 lines late, hence TURN_DIST = TURN_HOLD + 1.
 ;; x is rounded down, so going west it reads up to 1 byte near: add X_ROUND lines
 ;; until the fraction is below X_WEST_FRAC. The arc then ends inside the lane's byte.
 X_ROUND = 4
-X_WEST_FRAC = 0x50
+X_WEST_FRAC = 0xD0
 CROSS_FAR = 2                    ;; off the lane by this or more (bytes, or pairs of lines)
                                  ;; it steers 45 degrees to it, else 22.5
-TURN_HOLD = 4                    ;; a power of 2
-TURN_FRAMES = TURN_HOLD * 3
+TURN_HOLD = 21                   ;; a multiple of CORNER_SPEED, for even headings
+TURN_STEPS = TURN_HOLD * 3
 ;; Overtaking: at least this long to the corner, and no car within CLEAR_DIST
 ;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
-PASS_DIST = 64
-LEAVE_DIST = 32                  ;; nor sooner than this after a corner: cars still come in
+PASS_DIST = 56
+LEAVE_DIST = 24                  ;; nor sooner than this after a corner: cars still come in
 CLEAR_DIST = 64
 RETURN_DIST = 72                ;; the same, to go back towards the right lane
 ;; Nearer than SLIP_DIST behind another car in its lane a car gains 1 speed step,
 ;; which lasts SLIP_TIME frames more.
 SLIP_DIST = 128
-SLIP_TIME = 150
+SLIP_TIME = 240
 RAND_SEED = 0x5A
 RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
 RAND_STEPS = 3

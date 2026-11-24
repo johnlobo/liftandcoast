@@ -54,6 +54,25 @@ track_rects::
     TRACK_RECT 40, 154, 39, 44
     .db TRACK_END
 
+track_corners::
+    CORNER_OUTER 1, 2, NW
+    CORNER_OUTER 36, 2, NE
+    CORNER_OUTER 23, 122, SW
+    CORNER_OUTER 57, 122, SE
+    CORNER_OUTER 44, 2, NW
+    CORNER_OUTER 79, 2, NE
+    CORNER_OUTER 79, 198, SE
+    CORNER_OUTER 1, 198, SW
+    CORNER_INNER 14, 46, NW
+    CORNER_INNER 23, 46, NE
+    CORNER_INNER 36, 78, SW
+    CORNER_INNER 44, 78, SE
+    CORNER_INNER 57, 46, NW
+    CORNER_INNER 66, 46, NE
+    CORNER_INNER 66, 154, SE
+    CORNER_INNER 14, 154, SW
+    .db TRACK_END
+
 ;; 8.8 displacement of one speed step, per heading
 vel_x::
     .dw 0, VEL_X_1, VEL_X_DIAG, VEL_X_3, VEL_X, VEL_X_3, VEL_X_DIAG, VEL_X_1
@@ -102,13 +121,13 @@ _ce_call:
     djnz _ce_next
     ret
 
-;; Paint every asphalt rectangle. Modified: AF,BC,DE,HL
+;; Paint every asphalt rectangle, then round their corners. Modified: AF,BC,DE,HL
 track_draw:
     ld hl, #track_rects
 _td_rect:
     ld a, (hl)
     or a
-    ret z
+    jr z, _td_corners
     ld c, a                      ;; x
     inc hl
     ld e, (hl)                   ;; y
@@ -128,6 +147,35 @@ _td_rect:
     call cpct_drawSolidBox_asm
     pop hl
     jr _td_rect
+_td_corners:
+    ld hl, #track_corners
+_td_corner:
+    ld a, (hl)
+    or a
+    ret z
+    ld c, a                      ;; x
+    inc hl
+    ld e, (hl)                   ;; y
+    inc hl
+    push hl
+    ld l, e
+    ld h, #0
+    call fwk_video_get_ptr
+    ex de, hl                    ;; DE = screen address
+    pop hl
+    ld c, (hl)                   ;; width
+    inc hl
+    ld b, (hl)                   ;; height
+    inc hl
+    ld a, (hl)
+    inc hl
+    push hl
+    ld h, (hl)
+    ld l, a                      ;; HL = tile
+    call cpct_drawSprite_asm
+    pop hl
+    inc hl
+    jr _td_corner
 
 ;; Draw the car of IX and wipe only the edges it uncovers, so it is never missing
 ;; from the screen. The sprites are opaque and cars never leave the asphalt nor
@@ -314,7 +362,7 @@ _cd_dist:
 _cd_store_wp:
     ld CAR_WP(ix), a
     ld CAR_FROM(ix), #0
-    ld CAR_TURN(ix), #TURN_FRAMES
+    ld CAR_TURN(ix), #TURN_STEPS
     jp car_drive                 ;; turn in this frame, so as not to run wide
 
 _cd_speed:
@@ -324,7 +372,7 @@ _cd_speed:
     ld CAR_FROM(ix), a
 _cd_lift_zone:
     cp #LIFT_DIST
-    ld a, #MIN_SPEED
+    ld a, #CORNER_SPEED
     jr c, _cd_limit
     ld b, a
     ld a, CAR_TURN(ix)
@@ -354,13 +402,34 @@ _cd_lift:
 _cd_pass:
     call overtake
 
-    ;; In the arc of a corner: one heading every TURN_HOLD frames, towards the straight
+    ;; In the arc of a corner: one heading every TURN_HOLD steps, towards the straight
     ld a, CAR_TURN(ix)
     or a
     jr z, _cd_wanted
-    dec CAR_TURN(ix)
-    and #(TURN_HOLD - 1)
-    ret nz
+    ld c, #0
+_cd_arc:
+    inc c                        ;; C = headings the straight is still away from
+    sub #TURN_HOLD
+    jr z, _cd_arc_end
+    jr nc, _cd_arc
+_cd_arc_end:
+    ld a, CAR_TURN(ix)
+    sub CAR_SPEED(ix)
+    jr nc, _cd_arc_left
+    xor a
+_cd_arc_left:
+    ld CAR_TURN(ix), a
+    ld a, (main_dir)
+    sub CAR_DIR(ix)
+    and #DIR_MASK
+    cp #DIR_LEFT_FROM
+    jr c, _cd_arc_right
+    neg
+    and #DIR_MASK
+_cd_arc_right:
+    cp c
+    ret z
+    ret c
     ld a, (main_dir)
     jr _cd_turn
 _cd_wanted:

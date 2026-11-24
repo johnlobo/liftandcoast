@@ -58,16 +58,22 @@ def frames():
     return base
 
 
-def main():
-    values = json.loads((ASSETS / "palette.json").read_text())["values"]
+def write_png(path, pens, values):
+    """Write rows of pens as an RGB PNG; values are the CPC colours of the palette."""
     rgb = [bytes((0, 128, 255)[n] for n in (v // 3 % 3, v // 9, v % 3)) for v in values]
-    rows = b"".join(b"\0" + b"".join(rgb[{BODY: body, WING: wing}.get(p, p)] for frame in frames() for p in frame[y])
-                    for body, wing in TEAMS for y in range(HEIGHT))
+    rows = b"".join(b"\0" + b"".join(rgb[p] for p in row) for row in pens)
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    (ASSETS / "src/car.png").write_bytes(
-        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", WIDTH * FRAMES, HEIGHT * len(TEAMS), 8, 2, 0, 0, 0))
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(pens[0]), len(pens), 8, 2, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+
+def main():
+    values = json.loads((ASSETS / "palette.json").read_text())["values"]
+    write_png(ASSETS / "src/car.png",
+              [[{BODY: body, WING: wing}.get(p, p) for frame in frames() for p in frame[y]]
+               for body, wing in TEAMS for y in range(HEIGHT)], values)
 
 
 if __name__ == "__main__":
