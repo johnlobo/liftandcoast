@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws assets/src/car.png: one row per team, the car from above in 8 directions (N, NE, ... NW).
+"""Draws assets/src/car.png: one row per team, the car from above in 16 directions, clockwise from N.
 
 Each frame is 6x12 Mode 0 pixels. A pixel is twice as wide as tall on screen, so
 the frame is a 12x12 square there. Frames are opaque: the car only drives on
@@ -14,7 +14,7 @@ import zlib
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
-WIDTH, HEIGHT, FRAMES = 6, 12, 8
+WIDTH, HEIGHT, FRAMES = 6, 12, 16
 BLACK, ASPHALT, WHITE = 0, 2, 15      # pens
 BODY, WING = -1, -2                   # replaced by the pens of each team
 TEAMS = [(4, 3), (12, 14), (10, 11), (6, 9)]              # (body, wing)
@@ -38,7 +38,7 @@ def pen_at(x, y):
 
 def pixel(frame, px, py):
     """Commonest pen of a 4x2 sample grid inside the pixel, rotated to car space."""
-    angle = math.radians(45 * frame)
+    angle = math.radians(360 / FRAMES * frame)
     votes = {}
     for sx in range(4):
         for sy in range(2):
@@ -53,7 +53,7 @@ def pixel(frame, px, py):
 
 def frames():
     base = [[[pixel(f, x, y) for x in range(WIDTH)] for y in range(HEIGHT)] for f in range(FRAMES)]
-    for f in (5, 6, 7):                                   # exact mirrors: SW, W, NW
+    for f in range(FRAMES // 2 + 1, FRAMES):              # exact mirrors: the west half
         base[f] = [row[::-1] for row in base[FRAMES - f]]
     return base
 

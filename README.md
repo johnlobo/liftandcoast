@@ -1,7 +1,7 @@
 # LIFT AND COAST
 
 Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
-Cuatro coches autónomos dan vueltas a un circuito: 8 waypoints (uno por curva), giran en 8 direcciones,
+Cuatro coches autónomos dan vueltas a un circuito: 8 waypoints (uno por curva), giran en arco con 16 direcciones,
 levantan el pie antes de cada curva y adelantan por otro de los tres carriles gracias al rebufo.
 El ritmo de cada coche varía en cada vuelta.
 
@@ -16,7 +16,7 @@ glasnost config --title "OTRO TITULO"   # cambia título, vídeo o memoria exten
 comprueba vueltas completas, coche siempre en asfalto, 50 pasos por segundo y pantalla limpia.
 
 Los sprites del coche salen de `scripts/gen_car.py`, que escribe `assets/src/car.png`
-(8 direcciones de 6x12 píxeles). Para cambiarlos: edita el script o el PNG y ejecuta
+(16 direcciones de 6x12 píxeles). Para cambiarlos: edita el script o el PNG y ejecuta
 `glasnost build`, que regenera `assets/generated/`. El script sobrescribe el PNG.
 
 Tu código está en `main.s` y `common.inc`. Lo que escribe `glasnost`

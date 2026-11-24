@@ -78,16 +78,16 @@ class Circuit(unittest.TestCase):
                     cls.raster.append([counts[int.from_bytes(bytes(c) + b"\xff", "little")]
                                        for c in BODY_RGB])
             cls.colours = set(counts)
-            art = emu.read("game_car_sprites", CARS * 8 * W * H)
-            cls.sprites = [[art[(c * 8 + d) * W * H:(c * 8 + d + 1) * W * H] for d in range(8)]
+            art = emu.read("game_car_sprites", CARS * 16 * W * H)
+            cls.sprites = [[art[(c * 16 + d) * W * H:(c * 16 + d + 1) * W * H] for d in range(16)]
                            for c in range(CARS)]
             cls.rects, table = [], emu.read("track_rects", 256)
             while table[0]:
                 cls.rects.append(tuple(table[:4]))
                 table = table[4:]
-            words = emu.read("vel_x", 32)               # vel_y follows vel_x
-            words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 32, 2)]
-            cls.velocity = list(zip(words[:8], words[8:]))
+            words = emu.read("vel_x", 64)               # vel_y follows vel_x
+            words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 64, 2)]
+            cls.velocity = list(zip(words[:16], words[16:]))
             wp = emu.read("wp_x", 6 * WAYPOINTS)        # three lanes; wp_y follows wp_x
             cls.wp = list(zip(wp[:3 * WAYPOINTS], wp[3 * WAYPOINTS:]))
             cls.wp_dir = emu.read("wp_dir", WAYPOINTS)
@@ -119,7 +119,7 @@ class Circuit(unittest.TestCase):
                         emu.write(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80 + x, ASPHALT)
             for c, (x, lane) in enumerate(((58, 0), (58, 1), (58, 2), (44, 1))):
                 y = cls.wp[5 + lane * WAYPOINTS][1]
-                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=2, DRAWN_DIR=2, WP=5, LANE=lane * WAYPOINTS,
+                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=4, DRAWN_DIR=4, TURN=0, WP=5, LANE=lane * WAYPOINTS,
                      SHIFT=0, SPEED=3, MAX=3)
             cls.abreast = []
             for _ in range(12):
@@ -186,7 +186,7 @@ class Circuit(unittest.TestCase):
         self.assertTrue(all(passed), passed)
 
     def test_lanes_run_from_right_to_left_of_travel(self):
-        sides = {0: (-1, 0), 2: (0, -1), 4: (1, 0), 6: (0, 1)}      # towards the left
+        sides = {0: (-1, 0), 4: (0, -1), 8: (1, 0), 12: (0, 1)}      # towards the left
         for i, d in enumerate(self.wp_dir):
             for lane in (0, 1):      # right to middle, middle to left
                 (x0, y0), (x1, y1) = (self.wp[i + WAYPOINTS * k] for k in (lane, lane + 1))
@@ -202,7 +202,7 @@ class Circuit(unittest.TestCase):
                 self.assertEqual(b.shift, 1, f"car {c} frame {n}")
                 end = next(k for k in range(n + 1, len(t)) if not t[k].shift)
                 wx, wy = self.wp[b.wp + b.lane]
-                off = abs(wx - t[end].x) if self.wp_dir[b.wp] in (0, 4) else abs(wy - t[end].y) // 2
+                off = abs(wx - t[end].x) if self.wp_dir[b.wp] in (0, 8) else abs(wy - t[end].y) // 2
                 self.assertEqual(off, 0, f"car {c} frame {n}: mark dropped off its lane")
 
     def test_lane_changes_start_on_a_long_straight(self):
@@ -210,7 +210,7 @@ class Circuit(unittest.TestCase):
             for a, b in zip(t, t[1:]):
                 if a.lane != b.lane:
                     self.assertGreaterEqual(b.dist, CONST["PASS_DIST"], f"car {c}")
-                    self.assertGreaterEqual(b.frm - b.dist, CONST["LEAVE_DIST"], f"car {c}")
+                    self.assertGreaterEqual(b.frm - b.dist, 32, f"car {c}")
 
     def test_speed_does_not_stutter(self):
         # Outside corners, at most one dip of the speed per straight.
@@ -230,6 +230,7 @@ class Circuit(unittest.TestCase):
                 for i, a in enumerate(frame):
                     for b in frame[:i]:
                         self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"{tops} frame {n}")
+                    self.assertTrue(CONST["MIN_SPEED"] <= a.speed <= 8, f"{tops} frame {n}")
                     for cx, cy in ((a.x, a.y), (a.x + W - 1, a.y), (a.x, a.y + H - 1), (a.x + W - 1, a.y + H - 1)):
                         self.assertTrue(self.on_track(cx, cy), f"{tops} frame {n}")
 
@@ -251,13 +252,33 @@ class Circuit(unittest.TestCase):
             for a, b in zip(t, t[1:]):
                 if a.wp != b.wp:
                     wx, wy = self.wp[a.wp + a.lane]
-                    self.assertTrue(abs(wx - a.x) <= 1 and abs(wy - a.y) <= 2,
+                    along, across = X_LINES * abs(wx - a.x), abs(wy - a.y)
+                    if self.wp_dir[a.wp] in (0, 8):
+                        along, across = across, along
+                    self.assertTrue(along <= CONST["TURN_DIST"] + 4 and across <= X_LINES,
                                     f"car {c} waypoint {a.wp} from {a.x},{a.y}")
 
-    def test_visual_speed_is_the_same_in_the_eight_directions(self):
+    def test_corners_are_arcs_at_minimum_speed(self):
+        # The heading takes TURN_FRAMES to go from one straight to the next.
+        for c, t in self.each():
+            for n in range(1, len(t) - 20):
+                if t[n].wp == t[n - 1].wp:
+                    continue
+                old, new = self.wp_dir[t[n - 1].wp], self.wp_dir[t[n].wp]
+                done = next(k for k in range(n, n + 20) if t[k].dir == new)
+                self.assertGreaterEqual(done - n, 11, f"car {c} frame {n}")
+                after = [s for s in t[done:done + 12] if s.lane == t[done].lane and s.wp == t[done].wp]
+                self.assertTrue(all(s.dir == new for s in after), f"car {c} frame {n} wiggles")
+                turned = [t[k].dir for k in range(n, done + 1)]
+                step = 1 if (new - old) % 16 == 4 else -1
+                self.assertEqual(sorted(set((d - old) * step % 16 for d in turned)), [1, 2, 3, 4], f"car {c} frame {n}")
+                self.assertTrue(all(t[k].speed == CONST["MIN_SPEED"] for k in range(n, done)), f"car {c} frame {n}")
+
+    def test_visual_speed_is_the_same_in_the_sixteen_headings(self):
         speeds = [((X_LINES * x) ** 2 + y ** 2) ** 0.5 for x, y in self.velocity]
         self.assertLessEqual(max(speeds) / min(speeds), 1.02, speeds)
-        signs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
+        signs = [(0, -1)] + [(1, -1)] * 3 + [(1, 0)] + [(1, 1)] * 3 + [(0, 1)] + \
+            [(-1, 1)] * 3 + [(-1, 0)] + [(-1, -1)] * 3
         self.assertEqual([((x > 0) - (x < 0), (y > 0) - (y < 0)) for x, y in self.velocity], signs)
 
     def test_cars_move_by_the_velocity_table(self):
@@ -275,7 +296,7 @@ class Circuit(unittest.TestCase):
                 if alone and b.speed < a.speed and a.speed <= b.top:
                     self.assertLess(b.dist, CONST["LIFT_DIST"], f"frame {k} car {c}")
         for a, b in zip(self.wp_dir, self.wp_dir[1:]):
-            self.assertIn((b - a) % 8, (2, 6), "a waypoint is on a straight")
+            self.assertIn((b - a) % 16, (4, 12), "a waypoint is on a straight")
 
     def test_palette_shows_the_four_teams_on_grey(self):
         seen = {c.to_bytes(4, "little")[:3] for c in self.colours}
@@ -287,7 +308,7 @@ class Circuit(unittest.TestCase):
         # drawn while the beam crosses it would show fewer.
         for c in range(CARS):
             body = [sum(mode0_pens(b).count(BODY_PENS[c]) for b in s) for s in self.sprites[c]]
-            self.assertEqual(len(set(self.sprites[c])), 8)
+            self.assertEqual(len(set(self.sprites[c])), 16)
             self.assertTrue(all(body), body)
             scale = max(r[c] for r in self.raster) / max(
                 body[f[c].drawn_dir] for f in self.trace[:CAPTURES])

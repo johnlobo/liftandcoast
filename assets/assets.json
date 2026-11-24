@@ -17,12 +17,12 @@
       ]
     },
     {
-      "_comment": "Four teams, 8 directions each, drawn by scripts/gen_car.py.",
+      "_comment": "Four teams, 16 directions each, drawn by scripts/gen_car.py.",
       "source": "src/car.png",
       "width": 6,
       "height": 12,
       "symbol": "game_car_sprites",
-      "tiles": ["car0_n", "car0_ne", "car0_e", "car0_se", "car0_s", "car0_sw", "car0_w", "car0_nw", "car1_n", "car1_ne", "car1_e", "car1_se", "car1_s", "car1_sw", "car1_w", "car1_nw", "car2_n", "car2_ne", "car2_e", "car2_se", "car2_s", "car2_sw", "car2_w", "car2_nw", "car3_n", "car3_ne", "car3_e", "car3_se", "car3_s", "car3_sw", "car3_w", "car3_nw"]
+      "tiles": ["car0_00", "car0_01", "car0_02", "car0_03", "car0_04", "car0_05", "car0_06", "car0_07", "car0_08", "car0_09", "car0_10", "car0_11", "car0_12", "car0_13", "car0_14", "car0_15", "car1_00", "car1_01", "car1_02", "car1_03", "car1_04", "car1_05", "car1_06", "car1_07", "car1_08", "car1_09", "car1_10", "car1_11", "car1_12", "car1_13", "car1_14", "car1_15", "car2_00", "car2_01", "car2_02", "car2_03", "car2_04", "car2_05", "car2_06", "car2_07", "car2_08", "car2_09", "car2_10", "car2_11", "car2_12", "car2_13", "car2_14", "car2_15", "car3_00", "car3_01", "car3_02", "car3_03", "car3_04", "car3_05", "car3_06", "car3_07", "car3_08", "car3_09", "car3_10", "car3_11", "car3_12", "car3_13", "car3_14", "car3_15"]
     },
     {
       "_comment": "Background tiles; symbol labels the start of the complete tileset.",

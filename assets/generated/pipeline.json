@@ -1,12 +1,12 @@
 {
-  "hash": "40f3918051949100e7f67d93b2b5aaa1be22becb5c1770752ab12d1fcf0b9a19",
+  "hash": "d8dd7ae804ce3ac3c915e1beec318c531ecc6a48ae9142073bc57707cc3541c1",
   "outputs": {
     "generated/assets.inc": "095dbbd15e71dc2f137579e2ccc0d6c6765a45994341bd1e3ae1f0e78f93fb0c",
-    "generated/assets.s": "a341d6459e02d3c1a41c0f6b17c608b3de10f973311a63655679ba9ecb80077a"
+    "generated/assets.s": "7fffc2fcf1e8372aaff313a5082ba833820be42a232037a7a893e604648761cb"
   },
   "sources": {
     "palette.json": "476458eba2f7d4c5c4aebb70e4dfb065edda790ccc5883fae1933141aaea524a",
-    "src/car.png": "9efcacba3ba475fefe73254827fd6a808b79533c12d663c9f3699ad48e0d0d38",
+    "src/car.png": "f03109a127ff91c092a156383fe2f381d022b21e3e8cdc2fe7bd31867fb93228",
     "src/level.tmx": "da6f69a2a97a89e168fda1a41cd032afe7e6b8e0d36c94643f35d80ebcea123b",
     "src/sprites.png": "e7015a4da38f880f4fc0d942b060c390000b016bec2b3336a569342204be4e9a",
     "src/tiles.png": "485e53694041b672a4f34b58b89fc172bb1ffde7446b851ae8de38b5f75be2b5"

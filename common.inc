@@ -112,7 +112,7 @@ CAR_DIST = 8                     ;; distance to it, in lines, saturated
 CAR_PREV_X = 9
 CAR_PREV_Y = 10
 CAR_DRAWN_DIR = 11
-CAR_SPRITES = 12                 ;; pointer to its 8 sprites
+CAR_SPRITES = 12                 ;; pointer to its 16 sprites
 CAR_FOLLOW = 14                  ;; FOLLOW_DIST, or RELEASE_DIST while following
 CAR_PACE = 15                    ;; cruising speed: its top one, or that of the car ahead
 CAR_LANE = 16                    ;; LANE_RIGHT to LANE_LEFT
@@ -121,14 +121,15 @@ CAR_FORM = 18                    ;; -1, 0 or 1 on top of CAR_MAX, drawn every la
 CAR_SLIP = 19                    ;; frames of slipstream left
 CAR_TOP = 20                     ;; top speed now: CAR_MAX + CAR_FORM + slipstream
 CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not set yet
-CAR_SIZE = 22
+CAR_TURN = 22                    ;; frames left of the arc of a corner
+CAR_SIZE = 23
 CAR_COUNT = 4
-CAR_SPRITE_SET = 288             ;; 8 sprites of CAR_W * CAR_H bytes
+CAR_SPRITE_SET = 576             ;; 16 sprites of CAR_W * CAR_H bytes
 
 .macro CAR x, y, dir, max, wp, team
     .db 0, x, 0, y, dir, MIN_SPEED, max, wp, DIST_MAX, x, y, dir
     .dw game_car_sprites + CAR_SPRITE_SET * team
-    .db FOLLOW_DIST, max, LANE_RIGHT, 0, 0, 0, max, 0
+    .db FOLLOW_DIST, max, LANE_RIGHT, 0, 0, 0, max, 0, 0
 .endm
 
 WP_COUNT = 8
@@ -144,12 +145,16 @@ VEL_Y      = 128
 VEL_X      = 32
 VEL_Y_DIAG = 91
 VEL_X_DIAG = 23
+VEL_Y_1    = 118                 ;; 22.5 degrees
+VEL_X_1    = 12
+VEL_Y_3    = 49                  ;; 67.5 degrees
+VEL_X_3    = 30
 
 ;; Speeds are steps per frame (4 = 2 lines). Above 8 a car would move more than
 ;; 1 byte, which car_draw does not erase. Distances are in lines (1 byte = 4): the
 ;; car lifts inside LIFT_DIST of its corner and turns inside TURN_DIST.
 MIN_SPEED = 2
-LIFT_DIST = 24
+LIFT_DIST = 30
 ;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
 ;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
 ;; or the speed flickers). It slows with the car ahead only inside CLOSE_DIST, so
@@ -157,11 +162,21 @@ LIFT_DIST = 24
 FOLLOW_DIST = 40
 RELEASE_DIST = 56
 CLOSE_DIST = 28
-TURN_DIST = 2                    ;; reached when the distance is below this
+TURN_DIST = 9                    ;; the arc begins when the distance is below this
+;; A corner is an arc: 3 headings, TURN_HOLD frames each, at MIN_SPEED. It advances
+;; 2 * TURN_HOLD lines along both straights, that is, TURN_DIST - 1.
+;; x is rounded down, so going west it reads up to 1 byte near: add X_ROUND lines
+;; until the fraction is below X_WEST_FRAC. The arc then ends inside the lane's byte.
+X_ROUND = 4
+X_WEST_FRAC = 0x50
+CROSS_FAR = 2                    ;; off the lane by this or more (bytes, or pairs of lines)
+                                 ;; it steers 45 degrees to it, else 22.5
+TURN_HOLD = 4                    ;; a power of 2
+TURN_FRAMES = TURN_HOLD * 3
 ;; Overtaking: at least this long to the corner, and no car within CLEAR_DIST
 ;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
-PASS_DIST = 48
-LEAVE_DIST = 24                  ;; nor sooner than this after a corner: cars still come in
+PASS_DIST = 64
+LEAVE_DIST = 32                  ;; nor sooner than this after a corner: cars still come in
 CLEAR_DIST = 64
 RETURN_DIST = 72                ;; the same, to go back towards the right lane
 ;; Nearer than SLIP_DIST behind another car in its lane a car gains 1 speed step,
@@ -174,6 +189,7 @@ RAND_STEPS = 3
 
 PALETTE_SIZE = 16
 DIST_MAX = 255                   ;; saturated distance in lines
-DIR_MASK = 7
-DIR_LEFT_FROM = 5                ;; from 5 eighths clockwise, turning left is shorter
-DIR_WEST = 6                     ;; N and W decrease a coordinate, E and S increase it
+DIR_HORIZONTAL = 4               ;; bit of E (4) and W (12), clear in N and S
+DIR_MASK = 15                    ;; 16 headings, clockwise from N
+DIR_LEFT_FROM = 9                ;; from 9 sixteenths clockwise, turning left is shorter
+DIR_WEST = 12                    ;; N and W decrease a coordinate, E and S increase it

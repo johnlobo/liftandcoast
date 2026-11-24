@@ -7,9 +7,9 @@
 ;; Starting grid. Cars of one lane must start FOLLOW_DIST or more apart: closer than
 ;; 24 lines they would overlap in the corners, and nothing slows a car below MIN_SPEED.
 cars::
-    CAR 67, 100, 4, 4, 6, 0
-    CAR 67, 56, 4, 4, 6, 1
-    CAR 55, 32, 2, 4, 5, 2
+    CAR 67, 100, 8, 4, 6, 0
+    CAR 67, 56, 8, 4, 6, 1
+    CAR 55, 32, 4, 4, 5, 2
     CAR 53, 70, 0, 4, 4, 3
 
 main_dir: .db 0                  ;; direction of the straight being driven
@@ -40,7 +40,7 @@ wp_y::
     .db 4, 4, 80, 80, 4, 4, 184, 184
 
 ;; Direction of the straight that ends at each waypoint
-wp_dir:: .db 0, 2, 4, 2, 0, 2, 4, 6
+wp_dir:: .db 0, 4, 8, 4, 0, 4, 8, 12
 
 track_rects::
     TRACK_RECT 1, 2, 13, 196     ;; left straight
@@ -54,13 +54,17 @@ track_rects::
     TRACK_RECT 40, 154, 39, 44
     .db TRACK_END
 
-;; 8.8 displacement of one speed step, per direction: N, NE, E, SE, S, SW, W, NW
-vel_x:: .dw 0, VEL_X_DIAG, VEL_X, VEL_X_DIAG, 0, -VEL_X_DIAG, -VEL_X, -VEL_X_DIAG
-vel_y:: .dw -VEL_Y, -VEL_Y_DIAG, 0, VEL_Y_DIAG, VEL_Y, VEL_Y_DIAG, 0, -VEL_Y_DIAG
+;; 8.8 displacement of one speed step, per heading
+vel_x::
+    .dw 0, VEL_X_1, VEL_X_DIAG, VEL_X_3, VEL_X, VEL_X_3, VEL_X_DIAG, VEL_X_1
+    .dw 0, -VEL_X_1, -VEL_X_DIAG, -VEL_X_3, -VEL_X, -VEL_X_3, -VEL_X_DIAG, -VEL_X_1
+vel_y::
+    .dw -VEL_Y, -VEL_Y_1, -VEL_Y_DIAG, -VEL_Y_3, 0, VEL_Y_3, VEL_Y_DIAG, VEL_Y_1
+    .dw VEL_Y, VEL_Y_1, VEL_Y_DIAG, VEL_Y_3, 0, -VEL_Y_3, -VEL_Y_DIAG, -VEL_Y_1
 
 ;; Diagonal that corrects the position across a straight, by its direction and
-;; whether the target is the smaller coordinate: direction + sign.
-diag_dir: .db 1, 7, 3, 1, 3, 5, 5, 7
+;; whether the target is the smaller coordinate: direction / 2 + sign.
+diag_dir: .db 2, 14, 6, 2, 6, 10, 10, 14
 
 _main::
     call fwk_project_init
@@ -234,7 +238,7 @@ car_drive:
     ld e, c
     pop bc
     ld a, (main_dir)
-    and #2
+    and #DIR_HORIZONTAL
     jr nz, _cd_horizontal
     ;; Vertical straight: along y, across x
     ld a, d
@@ -252,6 +256,19 @@ _cd_horizontal:
 _cd_far:
     ld a, #DIST_MAX
 _cd_near:
+    ld h, a
+    ld a, (main_dir)
+    cp #DIR_WEST
+    ld a, h
+    jr nz, _cd_along
+    ld a, CAR_X_FRAC(ix)
+    cp #X_WEST_FRAC
+    ld a, h
+    jr c, _cd_along
+    add a, #X_ROUND
+    jr nc, _cd_along
+    ld a, #DIST_MAX
+_cd_along:
     ld (along), a
     ld a, c
     ld (along_s), a
@@ -297,6 +314,7 @@ _cd_dist:
 _cd_store_wp:
     ld CAR_WP(ix), a
     ld CAR_FROM(ix), #0
+    ld CAR_TURN(ix), #TURN_FRAMES
     jp car_drive                 ;; turn in this frame, so as not to run wide
 
 _cd_speed:
@@ -308,6 +326,11 @@ _cd_lift_zone:
     cp #LIFT_DIST
     ld a, #MIN_SPEED
     jr c, _cd_limit
+    ld b, a
+    ld a, CAR_TURN(ix)
+    or a
+    ld a, b
+    jr nz, _cd_limit
     ld a, #DIST_MAX
 _cd_limit:
     ld (limit), a
@@ -331,18 +354,47 @@ _cd_lift:
 _cd_pass:
     call overtake
 
+    ;; In the arc of a corner: one heading every TURN_HOLD frames, towards the straight
+    ld a, CAR_TURN(ix)
+    or a
+    jr z, _cd_wanted
+    dec CAR_TURN(ix)
+    and #(TURN_HOLD - 1)
+    ret nz
+    ld a, (main_dir)
+    jr _cd_turn
+_cd_wanted:
     ;; Wanted direction: along the straight, or diagonal while off the lane
     ld a, (cross)
     or a
     ld a, (main_dir)
     jr z, _cd_turn
+    srl a
     ld hl, #cross_s
     add a, (hl)
     ld hl, #diag_dir
     call table_get
+    ld b, a
+    ld a, (cross)
+    cp #CROSS_FAR
+    ld a, b
+    jr nc, _cd_turn
+    ld a, (main_dir)             ;; one heading from the straight, on the side of B
+    ld c, a
+    ld a, b
+    sub c
+    and #DIR_MASK
+    cp #DIR_LEFT_FROM
+    ld a, c
+    jr c, _cd_gentle_right
+    dec a
+    and #DIR_MASK
+    jr _cd_turn
+_cd_gentle_right:
+    inc a
 _cd_turn:
     sub CAR_DIR(ix)
-    and #DIR_MASK                ;; eighths of a turn clockwise
+    and #DIR_MASK                ;; sixteenths of a turn clockwise
     ret z
     cp #DIR_LEFT_FROM
     ld a, CAR_DIR(ix)
@@ -480,7 +532,7 @@ _ts_store:
     ld CAR_TOP(ix), a
     ret
 
-;; Draw the form of the car of IX for a lap: -1 and 1 with odds 1/4 each.
+;; Roll the form of the car of IX for a lap: -1 and 1 with odds 1/4 each.
 ;; Modified: AF,B
 new_form:
     ld a, (rand)
