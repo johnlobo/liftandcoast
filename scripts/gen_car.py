@@ -14,17 +14,17 @@ import zlib
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
-WIDTH, HEIGHT, FRAMES = 6, 12, 16
+WIDTH, HEIGHT, FRAMES = 4, 8, 16
 BLACK, ASPHALT, WHITE = 0, 2, 15      # pens
 BODY, WING = -1, -2                   # replaced by the pens of each team
 TEAMS = [(4, 3), (12, 14), (10, 11), (6, 9)]              # (body, wing)
 
 # (pen, x0, y0, x1, y1) in screen lines from the centre, nose up; last one wins.
 PARTS = [
-    (BLACK, -4, -4, 4, -1), (BLACK, -4, 2, 4, 5),         # wheels
-    (BODY, -2, -5, 2, 5),                                 # body
-    (WHITE, -4, -6, 4, -4), (WING, -4, 5, 4, 6),          # front wing, white: the nose; rear wing
-    (BLACK, -2, 0, 2, 2),                                 # helmet
+    (BLACK, -4, -3, 4, -1), (BLACK, -4, 1, 4, 3),         # wheels
+    (BODY, -2, -3, 2, 4),                                 # body
+    (WHITE, -4, -4, 4, -3), (WHITE, -2, -4, 2, -2),       # front wing and nose, white
+    (BLACK, -2, 0, 2, 1),                                 # helmet
 ]
 
 

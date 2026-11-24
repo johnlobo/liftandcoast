@@ -83,8 +83,10 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 ;; --- Lift and Coast -------------------------------------------------------
 
 .globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
-.globl game_corner_inner, game_corner_outer
-.globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y, track_rects, track_corners
+.globl game_corner_inner, game_corner_outer, game_ramp
+.globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y
+.globl circuits, circuits_count, wp_count, line_x, lane_length, fuel_start, circuit_number
+.globl cpct_isKeyPressed_asm
 .globl waiting, cpct_isAnyKeyPressed_asm
 .globl burn_rate
 .globl order, finished, race_laps, result_time, hud_drawn
@@ -95,19 +97,18 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 GRASS_BYTE   = 0x00              ;; pen 0, black
 ASPHALT_BYTE = 0x0C              ;; pen 2, white
 
-;; The track is a table of asphalt rectangles (track_rects in main.s). Straights
-;; have three lanes: 44 lines wide (11 bytes), a car short of four.
-.macro TRACK_RECT x, y, w, h     ;; bytes, lines; w <= 64 (cpct_drawSolidBox_asm)
-    .db x, y, w, h
-.endm
-TRACK_END = 0                    ;; a first byte of 0 ends the table
+;; A circuit is a list of asphalt boxes (PANEL_BOX) and one of corners, see circuits.s. The
+;; straights have three lanes: 32 lines wide (8 bytes), room for three cars and not four.
+TRACK_END = 0                    ;; a first byte of 0 ends the list of corners
 
-;; Rounded corners, drawn over the rectangles (track_corners in main.s). x, y is the
+;; Rounded corners, drawn over the rectangles (tables of circuits.s). x, y is the
 ;; corner of the track, at the side of the tile told by the quadrant.
-CORNER_INNER_W = 5               ;; bytes
-CORNER_INNER_H = 26
-CORNER_OUTER_W = 5
-CORNER_OUTER_H = 20
+CORNER_INNER_W = 4               ;; bytes
+CORNER_INNER_H = 14
+CORNER_OUTER_W = 3
+CORNER_OUTER_H = 12
+RAMP_W = 4                       ;; end of the pit lane, 45 degrees
+RAMP_H = 16
 NW = 0
 NE = 1
 SW = 2
@@ -123,8 +124,8 @@ SE = 3
     CORNER x, y, quadrant, CORNER_OUTER_W, CORNER_OUTER_H, game_corner_outer
 .endm
 
-CAR_W = 3                        ;; bytes
-CAR_H = 12                       ;; lines
+CAR_W = 2                        ;; bytes
+CAR_H = 8                        ;; lines
 ;; Car record, one per car in the table cars. Position is 8.8: X and Y are the
 ;; integer parts. PREV_X, PREV_Y and DRAWN_DIR are what is on screen.
 CAR_X_FRAC = 0
@@ -155,20 +156,23 @@ CAR_LAP = 25                     ;; 0 until it first crosses the line
 CAR_PLACE = 26                   ;; final place, 0 while it races
 CAR_FUEL = 27                    ;; 16 bits
 CAR_LAP_FUEL = 29                ;; CAR_FUEL when the lap began
-CAR_SIZE = 31
+CAR_ALONG = 31                   ;; how far it is along its straight, see car_along
+CAR_SIZE = 32
 CAR_COUNT = 4
-CAR_SPRITE_SET = 576             ;; 16 sprites of CAR_W * CAR_H bytes
+CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
 
 .macro CAR x, y, lane, max, team, lift, exit
-    .db 0, x, 0, y, DIR_WEST, MIN_SPEED, max, LINE_WP, DIST_MAX, x, y, DIR_WEST
+    .db 0, x, 0, y, DIR_WEST, MIN_SPEED, max, 0, DIST_MAX, x, y, DIR_WEST
     .dw game_car_sprites + CAR_SPRITE_SET * team
     .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
-    .dw FUEL_START, FUEL_START
+    .dw 0, 0
+    .db DIST_MAX
 .endm
 
-WP_COUNT = 8
+WP_MAX = 16                      ;; waypoints a circuit can have
+CIRCUIT_SIZE = 12 + WP_MAX * 9
 LANE_RIGHT = 0                   ;; offsets of a lane in wp_x and wp_y
-LANE_STEP = WP_COUNT
+LANE_STEP = WP_MAX
 LANE_LEFT = LANE_STEP * 2
 
 
@@ -189,15 +193,15 @@ VEL_X_3    = 30
 ;; car lifts inside LIFT_DIST + CAR_LIFT of its corner, enough to brake from 8 to 2 before
 ;; it turns, inside the turn_dist of its speed.
 MIN_SPEED = 2
-LIFT_DIST = 42
+LIFT_DIST = 34
 ;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
 ;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
 ;; or the speed flickers). It slows with the car ahead only inside CLOSE_DIST, so
 ;; that a lift for a corner does not ripple back through the queue.
-FOLLOW_DIST = 40
-RELEASE_DIST = 56
-CLOSE_DIST = 32
-NEAR_DIST = 26                   ;; nearer than this it goes slower than the car ahead, as cars
+FOLLOW_DIST = 28
+RELEASE_DIST = 40
+CLOSE_DIST = 24
+NEAR_DIST = 19                   ;; nearer than this it goes slower than the car ahead, as cars
                                  ;; of a lane 24 lines apart just clear each other in a corner
 ;; A corner is an arc: 3 headings, TURN_HOLD speed steps each, without accelerating.
 ;; It advances TURN_HOLD / 2 * (0.92 + 0.71 + 0.38) = 21 lines along both straights, its
@@ -208,47 +212,47 @@ X_CENTRE = 2                     ;; lines
 X_FAR = 63                       ;; bytes; farther than this the distance saturates
 CROSS_FAR = 2                    ;; off the lane by this or more (bytes, or pairs of lines)
                                  ;; it steers 45 degrees to it, else 22.5
-TURN_HOLD = 21                   ;; turn_dist in main.s depends on it
+TURN_HOLD = 15                   ;; turn_dist in main.s depends on it
 TURN_STEPS = TURN_HOLD * 3
 ;; Overtaking: at least this long to the corner in both lanes, and no car within CLEAR_DIST
 ;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
-PASS_DIST = 56
-LEAVE_DIST = 24                  ;; nor sooner than this after a corner: cars still come in
-CLEAR_DIST = 64
-RETURN_DIST = 72                ;; the same, to go back towards the right lane
+PASS_DIST = 44
+LEAVE_DIST = 18                  ;; nor sooner than this after a corner: cars still come in
+CLEAR_DIST = 44
+RETURN_DIST = 50                ;; the same, to go back towards the right lane
 ;; Nearer than SLIP_DIST behind another car in its lane a car gains 1 speed step,
 ;; which lasts SLIP_TIME frames more.
-SLIP_DIST = 128
+SLIP_DIST = 90
 SLIP_TIME = 240
 RAND_SEED = 0x5A
 RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
 RAND_STEPS = 3
 
 ;; The finish line crosses the bottom straight, driven to the west. Squares of 2 lines.
-LINE_WP = WP_COUNT - 1           ;; waypoint at the end of that straight
-LINE_X = 40
 GRID_STEP = CAR_W * 2            ;; a car and as much room
-GRID_X_1 = LINE_X + 1
-GRID_X_2 = GRID_X_1 + GRID_STEP
-GRID_X_3 = GRID_X_2 + GRID_STEP
-GRID_X_4 = GRID_X_3 + GRID_STEP
-LINE_Y = 154
-LINE_H = 44
+GRID_2 = 1 + GRID_STEP           ;; from the line
+GRID_3 = GRID_2 + GRID_STEP
+GRID_4 = GRID_3 + GRID_STEP
+LINE_Y = 124
+LINE_H = 32
+PIT_LINE_Y = 108
+PIT_LINE_H = 12
 LINE_SQUARE = 2                  ;; bit of y that changes square
 LINE_BYTE_0 = 0xAA               ;; pens 15 0 (white, black)
 LINE_BYTE_1 = 0x55               ;; pens 0 15
 WAIT_RELEASE = 2
+KEY_RIGHT = 0x0200               ;; Key_CursorRight, Key_CursorLeft, Joy0_Right and Joy0_Left of
+KEY_LEFT = 0x0101                ;; CPCtelera
+JOY_RIGHT = 0x0809
+JOY_LEFT = 0x0409
 WAIT_PRESS = 1
 
-RACE_LAPS = 9                    ;; at most 9: the HUD shows one digit
-STOP_X = 13                      ;; a finished car stops at STOP_X + STOP_STEP * place: each one
-STOP_STEP = 5                    ;; behind the one before it, so that they never meet
+STOP_X = 22                      ;; a finished car stops at line_x - STOP_X + STOP_STEP * place: each
+STOP_STEP = 4                    ;; one behind the one before it, so that they never meet
 PRACTICE = 255                   ;; as race_laps: no end, and no fuel burned
 ;; Fuel. On the throttle a car burns burn_rate of its speed every frame, and BURN_ACCEL more
-;; when it accelerates; nothing while it coasts or brakes. FUEL_START does not last the
+;; when it accelerates; nothing while it coasts or brakes. The fuel of a circuit does not last the
 ;; race flat out: the cars must lift before the corners (CAR_LIFT), see fuel_plan.
-FUEL_START = 23800
-FUEL_BAR = 16                    ;; FUEL_START / 256 / HUD_BAR_W, rounded up
 BURN_ACCEL = 4
 FUEL_SPARE = 3                   ;; * 256: more than this left over is to be spent
 LIFT_STEP = 8
@@ -256,31 +260,34 @@ LIFT_MAX = 40                    ;; lines
 COAST_FLOOR = 3
 COAST_MASK = 7                   ;; off the throttle it loses a speed step every 8 frames
 RESULT_FRAMES = 250              ;; from the last car home to the next race
-RANK_MARGIN = 16                 ;; lines a car must lead by, for side by side cars not to flicker
+RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side cars not to flicker
 
 ;; HUD, on the grass inside the track: a title, and one cell per place with its
 ;; number, the colour of the car and its lap.
-HUD_ITEMS = CAR_COUNT * 2 + 1    ;; the cells, the title and the fuel bars, one per frame
+HUD_ITEMS = CAR_COUNT + 2        ;; the cells, the title and the fuel of the player
 HUD_NONE = 0xFF
+HUD_BLINK = 0x40                 ;; bit of the frame count
+HUD_NAME = 0x70                  ;; + number of the circuit
 HUD_PRESS = 0x7E                 ;; title item before a race
 HUD_FINISH = 0x7F                ;; title item when a car has finished
-HUD_X = 20
-HUD_CELL_Y = 139
+HUD_X = 41
+HUD_CELL_Y = 187
 HUD_CELL_W = 10                  ;; hud_ptr depends on it, and hud_places (5 characters)
 HUD_SWATCH = 3                   ;; x inside the cell
 HUD_SWATCH_W = 3
 HUD_SWATCH_H = 9
-HUD_LAP_Y = 141
+HUD_LAP_Y = 189
 HUD_DIGIT_W = 2
 HUD_DIGIT_H = 5
-HUD_BAR_Y = 150
-HUD_BAR_W = 6
-HUD_BAR_H = 3
+HUD_BAR_X = 11
+HUD_BAR_Y = 176
+HUD_BAR_W = 24
+HUD_BAR_H = 5
 FUEL_BYTE = 0x03                 ;; pen 8, green
 FUEL_LOW_BYTE = 0x30             ;; pen 4, red: one byte left or less
 FUEL_EMPTY_BYTE = 0x0C           ;; pen 2, grey
-HUD_TITLE_X = 27
-HUD_TITLE_Y = 126
+HUD_TITLE_X = 6
+HUD_TITLE_Y = 161
 HUD_TITLE_W = 26                 ;; 13 characters: every title has as many
 HUD_CHAR_W = 2
 HUD_TEXT_H = 9
@@ -289,7 +296,17 @@ TEAM_1 = 0x33
 TEAM_2 = 0x0F
 TEAM_3 = 0x3C
 
-RANK_BIAS = 32                   ;; two lane steps of 16 lines, so as not to go below 0
+
+PANEL_LINE = 0x3F                ;; solid byte of a dark pen
+TYRE_BYTE = 0xF0                 ;; pen 5, orange
+PANEL_END = 0xFF
+.macro PANEL_BOX x, y, w, h, byte
+    .db x, y, w, h, byte
+.endm
+.macro PANEL_TEXT x, y, text
+    .db x, y
+    .asciz text
+.endm
 
 PALETTE_SIZE = 16
 DIST_MAX = 255                   ;; saturated distance in lines

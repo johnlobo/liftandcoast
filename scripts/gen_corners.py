@@ -11,10 +11,10 @@ import json
 from gen_car import ASSETS, write_png
 
 GRASS, ASPHALT = 0, 2                 # pens
-OUTER = 20                            # radius of the outer corner, in lines
+OUTER = 12                            # radius of the outer corner, in lines
 # Lines of asphalt over each pixel column of an inner corner, from the corner of the grass.
 # It is what the cars sweep, and it ends flat: two corners meet there.
-INNER = [26, 21, 16, 12, 9, 7, 5, 4, 2, 1]
+INNER = [14, 13, 9, 7, 4, 2, 1, 0]
 OUTER_SIZE, INNER_SIZE = (OUTER // 2, OUTER), (len(INNER), max(INNER))     # pixels, lines
 
 
@@ -37,6 +37,8 @@ def tile(size, inside, corner, ground, quadrant):
 
 def main():
     values = json.loads((ASSETS / "palette.json").read_text())["values"]
+    ramp = [tile((8, 16), lambda x, y: 2 * x + 1 < y + .5, ASPHALT, GRASS, q) for q in range(4)]
+    write_png(ASSETS / "src/ramp.png", [sum((t[y] for t in ramp), []) for y in range(16)], values)
     for name, size, inside, corner, ground in (("inner", INNER_SIZE, inner, ASPHALT, GRASS),
                                                ("outer", OUTER_SIZE, outer, GRASS, ASPHALT)):
         tiles = [tile(size, inside, corner, ground, q) for q in range(4)]

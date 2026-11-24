@@ -24,6 +24,7 @@
   ],
   "game_sources": [
     "main.s",
+    "circuits.s",
     "common.inc",
     "generated/project.inc",
     "assets/generated/assets.inc"

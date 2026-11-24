@@ -8,14 +8,14 @@ cars:: .ds CAR_COUNT * CAR_SIZE  ;; copied from grid at the start of a race
 order:: .ds CAR_COUNT            ;; numbers of the cars from first to last
 finished:: .db 0                 ;; cars that have seen the chequered flag
 waiting:: .db 0                  ;; WAIT_RELEASE or WAIT_PRESS before a race, 0 in it
-race_laps:: .db RACE_LAPS
+race_laps:: .db 0
 result_time:: .db 0              ;; frames left of the result, once all have finished
 rank_pos: .db 0                  ;; place compared with the next one in this frame
 hud_item: .db 0                  ;; item of the HUD checked in this frame
 hud_lap_text: .ascii "   LAP "
 hud_lap_digit: .ascii "1"
     .ascii "/"
-    .db 0x30 + RACE_LAPS
+hud_laps: .db 0
     .asciz "   "
 hud_next: .dw hud_none           ;; next character of the title
 hud_next_x: .db 0
@@ -23,6 +23,26 @@ hud_char: .db 0                  ;; string of one character
 hud_none: .db 0
 hud_cell: .db 0                  ;; cell of the item being drawn
 hud_drawn:: .ds HUD_ITEMS        ;; what each one shows, HUD_NONE when nothing
+
+;; The circuit being raced, copied from its tables in circuits.s (generated). One waypoint
+;; per corner for each lane: the line of a car driving on the right of the straights, in
+;; the middle and on the left. The lines never cross, so cars can go side by side
+;; through corners. wp_dir is the direction of the straight that ends at the waypoint.
+circuit:
+circuit_boxes:   .dw 0           ;; asphalt, pit lane
+circuit_corners: .dw 0
+circuit_name:    .dw 0
+fuel_start::     .dw 0
+circuit_laps:    .db 0
+fuel_bar:        .db 0           ;; fuel / 256 of each byte of the bar
+wp_count::       .db 0
+line_x::         .db 0
+wp_x::           .ds WP_MAX * 3
+wp_y::           .ds WP_MAX * 3
+wp_dir::         .ds WP_MAX
+lane_length::    .ds WP_MAX      ;; lines a straight is longer by in each lane to the left
+corner_speed::   .ds WP_MAX
+circuit_number:: .db 0
 
 main_dir: .db 0                  ;; direction of the straight being driven
 along:    .db 0                  ;; |target - position| along it, and 1 in
@@ -40,79 +60,26 @@ pace:     .db 0                  ;; cruising speed for this frame
 
 .area _CODE
 
-;; Starting grid, in order: two staggered columns, with the length of a car between each
+;; Starting grid, in order (x is counted from the line and the rest set by race_reset): two staggered columns, with the length of a car between each
 ;; one and the next. The first has its nose on the line, on the inside of the first corner.
 ;; Cars of a column are 48 lines apart, more than FOLLOW_DIST.
 grid:
-    CAR GRID_X_1, 156, LANE_RIGHT, 4, 0, 8, 0
-    CAR GRID_X_2, 184, LANE_LEFT, 4, 1, 0, 1
-    CAR GRID_X_3, 156, LANE_RIGHT, 4, 2, 8, 0
-    CAR GRID_X_4, 184, LANE_LEFT, 4, 3, 0, 1
-
-;; One waypoint per corner for each lane: the line of a car driving on the right
-;; of the straights, in the middle and on the left. The lines never cross, so cars can go
-;; side by side through corners.
-wp_x::
-    .db 10, 24, 24, 53, 53, 67, 67, 10
-    .db 6, 28, 28, 49, 49, 71, 71, 6
-    .db 2, 32, 32, 45, 45, 75, 75, 2
-wp_y::
-    .db 32, 32, 108, 108, 32, 32, 156, 156
-    .db 18, 18, 94, 94, 18, 18, 170, 170
-    .db 4, 4, 80, 80, 4, 4, 184, 184
-
-;; Direction of the straight that ends at each waypoint
-wp_dir:: .db 0, 4, 8, 4, 0, 4, 8, 12
-
-
-;; Lines the straight of each waypoint is longer by in each lane to the left
-lane_length:: .db 14, 16, -14, -16, 14, 16, 14, 16
+    CAR 1, 126, LANE_RIGHT, 4, 0, 8, 0
+    CAR GRID_2, 146, LANE_LEFT, 4, 1, 0, 1
+    CAR GRID_3, 126, LANE_RIGHT, 4, 2, 8, 0
+    CAR GRID_4, 146, LANE_LEFT, 4, 3, 0, 1
 
 ;; Fuel burned in a frame at each speed, half its square: going slower saves
 burn_rate:: .db 0, 1, 2, 5, 8, 13, 18, 25, 32
 
-;; Top speed through the corner of each waypoint: the U is slow, the outside fast
-corner_speed:: .db 4, 3, 2, 2, 3, 4, 5, 5
-
 ;; Distance below which the arc begins, by speed: what the arc advances along the
 ;; straight, plus the mean delay, half the movement of a frame
-turn_dist:: .db 22, 22, 22, 22, 23, 24, 24, 23, 25
+turn_dist:: .db 16, 16, 16, 16, 17, 17, 18, 19, 18
 
 hud_places: .asciz "1    2    3    4"
 hud_finish: .asciz "   FINISH    "
 hud_press:  .asciz "PRESS ANY KEY"
 team_bytes: .db TEAM_0, TEAM_1, TEAM_2, TEAM_3
-
-track_rects::
-    TRACK_RECT 2, 2, 11, 196     ;; left straight
-    TRACK_RECT 2, 2, 33, 44      ;; top left
-    TRACK_RECT 24, 2, 11, 120    ;; U, way down
-    TRACK_RECT 24, 78, 32, 44    ;; U, bottom
-    TRACK_RECT 45, 2, 11, 120    ;; U, way up
-    TRACK_RECT 45, 2, 33, 44     ;; top right
-    TRACK_RECT 67, 2, 11, 196    ;; right straight
-    TRACK_RECT 2, 154, 38, 44    ;; bottom straight, in two halves
-    TRACK_RECT 40, 154, 38, 44  
-    .db TRACK_END
-
-track_corners::
-    CORNER_OUTER 2, 2, NW
-    CORNER_OUTER 35, 2, NE
-    CORNER_OUTER 24, 122, SW
-    CORNER_OUTER 56, 122, SE
-    CORNER_OUTER 45, 2, NW
-    CORNER_OUTER 78, 2, NE
-    CORNER_OUTER 78, 198, SE
-    CORNER_OUTER 2, 198, SW
-    CORNER_INNER 13, 46, NW
-    CORNER_INNER 24, 46, NE
-    CORNER_INNER 35, 78, SW
-    CORNER_INNER 45, 78, SE
-    CORNER_INNER 56, 46, NW
-    CORNER_INNER 67, 46, NE
-    CORNER_INNER 67, 154, SE
-    CORNER_INNER 13, 154, SW
-    .db TRACK_END
 
 ;; 8.8 displacement of one speed step, per heading
 vel_x::
@@ -135,18 +102,9 @@ _main::
     ld a, #GRASS_BYTE
     call fwk_video_clear_visible
 
-    call track_draw
-    ld h, #LINE_Y
-    ld b, #LINE_H
-    call line_draw
-    call fwk_text_init
-    ld hl, #cars                 ;; nothing to wipe: the first race has no cars behind
-    ld de, #cars + 1
-    ld bc, #(CAR_COUNT * CAR_SIZE - 1)
-    ld (hl), #0
-    ldir
+    call panel_draw
     call hud_init
-    call race_reset
+    call circuit_load
 
 loop:
     call fwk_system_wait_frame
@@ -171,8 +129,41 @@ race_frame:
     jr loop
 
 
+
+;; Copy the tables of circuit_number, draw it and put the cars on its grid.
+;; Modified: AF,BC,DE,HL,IX,IY
+circuit_load:
+    ld a, (circuit_number)
+    add a, a
+    ld e, a
+    ld d, #0
+    ld hl, #circuits
+    add hl, de
+    ld a, (hl)
+    inc hl
+    ld h, (hl)
+    ld l, a
+    ld de, #circuit
+    ld bc, #CIRCUIT_SIZE
+    ldir
+    ld a, (circuit_laps)
+    ld (race_laps), a
+    add a, #0x30                 ;; "0"
+    ld (hud_laps), a
+    ld hl, #circuit_clear        ;; grass, then the track
+    call boxes_draw
+    call track_draw
+    ld h, #LINE_Y
+    ld b, #LINE_H
+    call line_draw
+    ld h, #PIT_LINE_Y
+    ld b, #PIT_LINE_H
+    call line_draw
+    jp race_reset
+
 ;; The race starts with a key pressed after all were released: the one of RUN, or one
-;; held from before, does not count. Modified: AF,BC,HL
+;; held from before, does not count. Left and right choose the circuit instead.
+;; Modified: AF,BC,DE,HL,IX,IY
 start_key:
     call cpct_isAnyKeyPressed_asm    ;; NZ when there is one
     or a
@@ -181,19 +172,54 @@ start_key:
     ld a, (hl)
     cp #WAIT_PRESS
     ret nz
-    ld (hl), #0
+    ld de, #KEY_RIGHT
+    ld hl, #JOY_RIGHT
+    call key_either
+    jr nz, _sk_next
+    ld de, #KEY_LEFT
+    ld hl, #JOY_LEFT
+    call key_either
+    jr nz, _sk_previous
+    xor a
+    ld (waiting), a
     ret
+_sk_next:
+    ld a, (circuits_count)
+    ld b, a
+    ld a, (circuit_number)
+    inc a
+    cp b
+    jr c, _sk_load
+    xor a
+    jr _sk_load
+_sk_previous:
+    ld a, (circuit_number)
+    or a
+    jr nz, _sk_before
+    ld a, (circuits_count)
+_sk_before:
+    dec a
+_sk_load:
+    ld (circuit_number), a
+    jp circuit_load
 _sk_released:
     ld (hl), #WAIT_PRESS
     ret
 
+;; In: DE, HL = keys. Out: NZ when one of them is pressed. Modified: AF,BC,DE,HL
+key_either:
+    push de
+    call cpct_isKeyPressed_asm
+    pop hl
+    ret nz
+    jp cpct_isKeyPressed_asm
+
 ;; Count the car of IX when it crosses the line: its position before this frame, the
 ;; one drawn, was on the other side. Modified: AF,HL
 car_line:
-    ld a, CAR_WP(ix)
-    cp #LINE_WP
+    call line_straight
     ret nz
-    ld a, #LINE_X
+    ld a, (line_x)
     cp CAR_X(ix)
     ret c                        ;; not there yet
     cp CAR_PREV_X(ix)
@@ -206,6 +232,24 @@ race_reset:
     ld de, #cars
     ld bc, #(CAR_COUNT * CAR_SIZE)
     ldir
+    ld ix, #cars
+    ld b, #CAR_COUNT
+    ld de, #CAR_SIZE
+_rr_car:
+    ld a, (line_x)
+    add a, CAR_X(ix)
+    ld CAR_X(ix), a
+    ld CAR_PREV_X(ix), a
+    ld a, (wp_count)
+    dec a
+    ld CAR_WP(ix), a
+    ld hl, (fuel_start)
+    ld CAR_FUEL(ix), l
+    ld CAR_FUEL+1(ix), h
+    ld CAR_LAP_FUEL(ix), l
+    ld CAR_LAP_FUEL+1(ix), h
+    add ix, de
+    djnz _rr_car
     xor a
     ld (finished), a
     ld (result_time), a
@@ -397,20 +441,11 @@ _ru_racing:
     cp b
     ret c
     jr nz, _ru_swap
-    push hl                      ;; on the same straight: clearly further along it
-    call rank_distance
+    ld a, CAR_ALONG(ix)          ;; on the same straight: clearly further along it
     add a, #RANK_MARGIN
-    ld c, a
-    jr c, _ru_behind
-    push ix
-    push iy
-    pop ix
-    call rank_distance
-    pop ix
-    cp c
-    jr c, _ru_behind
-    jr z, _ru_behind
-    pop hl
+    ret c
+    cp CAR_ALONG(iy)
+    ret nc
 _ru_swap:
     ld a, (hl)
     inc hl
@@ -419,64 +454,28 @@ _ru_swap:
     dec hl
     ld (hl), c
     ret
-_ru_behind:
-    pop hl
-    ret
 
 ;; Out: A = section of the lap of the car of IX: 0 from the line to the corner after it,
-;; 1 to 7 the other straights, 8 from the last corner to the line. Modified: F
+;; then the other straights, wp_count from the last corner to the line. Modified: F
 car_section:
+    call line_straight
+    jr z, _cs_line
     ld a, CAR_WP(ix)
     inc a
-    cp #LINE_WP + 1
-    ret nz
-    ld a, #LINE_X
+    ret
+_cs_line:
+    ld a, (line_x)
     cp CAR_X(ix)
-    ld a, #LINE_WP + 1
+    ld a, (wp_count)
     ret c                        ;; before the line
     xor a
     ret
 
-;; Out: A = distance of the car of IX to its corner as if it were on the right lane, plus
-;; RANK_BIAS, saturated. The lanes do not end at the same point: without this a car
-;; on the outside would seem behind. Modified: F,DE,HL
-rank_distance:
-    ld a, CAR_WP(ix)
-    cp #LINE_WP
-    jr z, _rd_line
-    ld hl, #lane_length
-    call table_get
-    ld e, a                      ;; E = signed length of one lane step
-    ld a, CAR_DIST(ix)
-    add a, #RANK_BIAS
-    jr nc, _rd_lanes
-    ld a, #DIST_MAX
-_rd_lanes:
-    ld l, a
-    ld a, CAR_LANE(ix)
-_rd_lane:
-    or a
-    jr z, _rd_done
-    sub #LANE_STEP
-    ld h, a
-    ld a, l
-    sub e
-    ld l, a
-    ld a, h
-    jr _rd_lane
-_rd_done:
-    ld a, l
-    ret
-;; On the straight of the line the distance may be saturated: measure x, in lines, from
-;; the line or from the left edge (car_section tells the two parts apart)
-_rd_line:
-    ld a, CAR_X(ix)
-    sub #(LINE_X + 1)
-    jr nc, _rd_scale
-    add a, #(LINE_X + 1)
-_rd_scale:
-    add a, a
-    add a, a
+;; Out: Z when the car of IX is on the straight of the line. Modified: AF
+line_straight:
+    ld a, (wp_count)
+    dec a
+    cp CAR_WP(ix)
     ret
 
 ;; In: A = number of a car. Out: IX = its record. Modified: F,B,DE
@@ -490,6 +489,92 @@ _ci_next:
     add ix, de
     djnz _ci_next
     ret
+
+;; In: HL = list of solid boxes. Modified: AF,BC,DE,HL
+boxes_draw:
+    ld a, (hl)
+    cp #PANEL_END
+    ret z
+    ld c, a                      ;; x
+    inc hl
+    ld e, (hl)                   ;; y
+    inc hl
+    push hl
+    ld l, e
+    ld h, #0
+    call fwk_video_get_ptr
+    ex de, hl                    ;; DE = screen address
+    pop hl
+    ld c, (hl)                   ;; width
+    inc hl
+    ld b, (hl)                   ;; height
+    inc hl
+    ld a, (hl)                   ;; solid byte
+    inc hl
+    push hl
+    call cpct_drawSolidBox_asm
+    pop hl
+    jr boxes_draw
+
+;; Static part of the panel: solid boxes and texts of two tables. The orders of the
+;; player and the tyres do nothing yet.
+;; Modified: AF,BC,DE,HL,IX,IY
+panel_draw:
+    call fwk_text_init
+    ld hl, #panel_boxes
+    call boxes_draw
+    ld hl, #panel_texts
+_pd_text:
+    ld a, (hl)
+    cp #PANEL_END
+    ret z
+    ld c, a
+    inc hl
+    ld e, (hl)
+    inc hl
+    push hl
+    ld l, e
+    ld h, #0
+    call fwk_video_get_ptr
+    pop iy                       ;; text
+    push iy
+    call fwk_text_draw
+    pop hl
+_pd_skip:
+    ld a, (hl)
+    inc hl
+    or a
+    jr nz, _pd_skip
+    jr _pd_text
+
+circuit_clear:
+    PANEL_BOX 0, 0, 40, 158, GRASS_BYTE
+    PANEL_BOX 40, 0, 40, 158, GRASS_BYTE
+    .db PANEL_END
+panel_boxes:
+    PANEL_BOX 0, 158, 40, 1, PANEL_LINE
+    PANEL_BOX 40, 158, 40, 1, PANEL_LINE
+    PANEL_BOX 40, 160, 1, 39, PANEL_LINE
+    PANEL_BOX 1, 161, 3, 9, TEAM_0
+    PANEL_BOX 15, 189, 22, 5, FUEL_EMPTY_BYTE    ;; tyres
+    PANEL_BOX 15, 189, 15, 5, TYRE_BYTE
+    PANEL_BOX 42, 160, 10, 11, FUEL_EMPTY_BYTE   ;; SAVE and PUSH
+    PANEL_BOX 43, 161, 8, 9, GRASS_BYTE
+    PANEL_BOX 54, 160, 10, 11, FUEL_BYTE         ;; NORM, the active one
+    PANEL_BOX 66, 160, 10, 11, FUEL_EMPTY_BYTE
+    PANEL_BOX 67, 161, 8, 9, GRASS_BYTE
+    PANEL_BOX 49, 173, 8, 11, FUEL_LOW_BYTE      ;; BOX: YES
+    .db PANEL_END
+panel_texts:
+    PANEL_TEXT 1, 174, ^/"FUEL"/
+    PANEL_TEXT 1, 187, ^/"TYRE M"/
+    PANEL_TEXT 43, 161, ^/"SAVE"/
+    PANEL_TEXT 55, 161, ^/"NORM"/
+    PANEL_TEXT 67, 161, ^/"PUSH"/
+    PANEL_TEXT 42, 174, ^/"BOX"/
+    PANEL_TEXT 50, 174, ^/"YES"/
+    PANEL_TEXT 62, 174, ^/"TYRE H"/
+    .db PANEL_END
 
 ;; Place numbers, and everything else of the HUD to be drawn. Modified: AF,BC,DE,HL,IX,IY
 hud_init:
@@ -561,11 +646,7 @@ _hu_item:
 
 ;; Fuel of the car in a place: a bar of HUD_BAR_W bytes, red when only one is left
 hud_bar:
-    sub #(CAR_COUNT + 1)
-    ld (hud_cell), a
-    ld hl, #order
-    call table_get
-    call car_ix
+    ld ix, #cars                 ;; the player
     ld a, CAR_FUEL(ix)           ;; level, rounded up
     add a, #0xFF                 ;; carry when the low byte is not 0
     ld a, CAR_FUEL+1(ix)
@@ -575,7 +656,8 @@ _hb_level:
     or a
     jr z, _hb_got
     inc c
-    sub #FUEL_BAR
+    ld hl, #fuel_bar
+    sub (hl)
     jr nc, _hb_level
 _hb_got:
     ld a, c
@@ -588,8 +670,8 @@ _hb_fits:
     ret z
     push bc
     ld hl, #HUD_BAR_Y
-    ld a, #HUD_SWATCH
-    call hud_ptr
+    ld c, #HUD_BAR_X
+    call fwk_video_get_ptr
     ex de, hl                    ;; DE = screen address
     pop bc                       ;; C = level
     ld a, c
@@ -627,8 +709,15 @@ hud_title:
     ld c, a
     ld a, (waiting)
     or a
+    jr z, _ht_race
+    ld a, (fwk_system_frame_count)
+    and #HUD_BLINK               ;; the message and the name of the circuit in turns
     ld a, #HUD_PRESS
     jr nz, _ht_lap
+    ld a, (circuit_number)
+    add a, #HUD_NAME
+    jr _ht_lap
+_ht_race:
     ld a, (finished)
     or a
     ld a, c
@@ -643,6 +732,9 @@ _ht_lap:
     ld hl, #hud_press
     cp #HUD_PRESS
     jr z, _ht_start
+    ld hl, (circuit_name)
+    cp #HUD_NAME
+    jr nc, _ht_start
     add a, #0x30                 ;; "0"
     ld (hud_lap_digit), a
     ld hl, #hud_lap_text
@@ -735,34 +827,11 @@ _ce_call:
     djnz _ce_next
     ret
 
-;; Paint every asphalt rectangle, then round their corners. Modified: AF,BC,DE,HL
+;; Paint the boxes of the circuit, then its corners. Modified: AF,BC,DE,HL
 track_draw:
-    ld hl, #track_rects
-_td_rect:
-    ld a, (hl)
-    or a
-    jr z, _td_corners
-    ld c, a                      ;; x
-    inc hl
-    ld e, (hl)                   ;; y
-    inc hl
-    push hl
-    ld l, e
-    ld h, #0
-    call fwk_video_get_ptr
-    ex de, hl                    ;; DE = screen address
-    pop hl
-    ld c, (hl)                   ;; width
-    inc hl
-    ld b, (hl)                   ;; height
-    inc hl
-    push hl
-    ld a, #ASPHALT_BYTE
-    call cpct_drawSolidBox_asm
-    pop hl
-    jr _td_rect
-_td_corners:
-    ld hl, #track_corners
+    ld hl, (circuit_boxes)
+    call boxes_draw
+    ld hl, (circuit_corners)
 _td_corner:
     ld a, (hl)
     or a
@@ -800,16 +869,12 @@ car_draw:
     call car_ptr
     ld a, CAR_DIR(ix)
     ld CAR_DRAWN_DIR(ix), a
-    add a, a                     ;; * 36, the bytes of a sprite (CAR_W * CAR_H)
+    add a, a                     ;; * 16, the bytes of a sprite (CAR_W * CAR_H)
+    add a, a
+    add a, a
     add a, a
     ld l, a
     ld h, #0
-    ld c, l
-    ld b, h                      ;; BC = direction * 4
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, bc
     push de
     ld e, CAR_SPRITES(ix)
     ld d, CAR_SPRITES+1(ix)
@@ -870,7 +935,7 @@ wipe:
     call cpct_drawSolidBox_asm
     pop bc
     pop hl
-    ld a, #LINE_X
+    ld a, (line_x)
     sub l
     ret c
     cp c
@@ -880,7 +945,8 @@ wipe:
     ret c                        ;; the U is above it
 ;; Chequered line, 1 byte wide. In: H = y, B = height. Modified: AF,BC,DE,HL
 line_draw:
-    ld l, #LINE_X
+    ld a, (line_x)
+    ld l, a
     push bc
     push hl
     call car_ptr
@@ -1036,7 +1102,8 @@ _cd_dist:
     jr nc, _cd_speed
     ld a, CAR_WP(ix)
     inc a
-    cp #WP_COUNT
+    ld hl, #wp_count
+    cp (hl)
     jr c, _cd_store_wp
     call new_form
     xor a
@@ -1047,6 +1114,9 @@ _cd_store_wp:
     jp car_drive                 ;; turn in this frame, so as not to run wide
 
 _cd_speed:
+    push af
+    call car_along
+    pop af
     inc CAR_FROM(ix)
     dec CAR_FROM(ix)
     jr nz, _cd_lift_zone
@@ -1090,8 +1160,11 @@ _cd_floor:
     dec a
     jr _cd_limit
 _cd_turning:
-    dec a                        ;; in the arc only the corner it is in counts
-    and #(WP_COUNT - 1)
+    or a                         ;; in the arc only the corner it is in counts
+    jr nz, _cd_previous
+    ld a, (wp_count)
+_cd_previous:
+    dec a
 _cd_corner:
     ld hl, #corner_speed
     call table_get
@@ -1151,7 +1224,10 @@ _cd_arc:
 _cd_arc_end:
     ld a, CAR_TURN(ix)
     sub CAR_SPEED(ix)
+    jr c, _cd_arc_over
+    cp #2                        ;; less than a frame left: do not run a line wide for it
     jr nc, _cd_arc_left
+_cd_arc_over:
     xor a
 _cd_arc_left:
     ld CAR_TURN(ix), a
@@ -1209,6 +1285,34 @@ _cd_right:
     inc a
     and #DIR_MASK
     ld CAR_DIR(ix), a
+    ret
+
+;; Note how far along its straight the car of IX is, the same for every lane: lines on the
+;; vertical ones and 3 a byte on the others, so as to fit in a byte; less is further.
+;; Modified: AF,B
+car_along:
+    ld a, (main_dir)
+    and #DIR_HORIZONTAL
+    jr z, _ca_vertical
+    ld a, CAR_X(ix)
+    ld b, a
+    add a, a
+    add a, b
+    ld b, a
+    ld a, (main_dir)
+    cp #DIR_WEST
+    ld a, b
+    jr z, _ca_store
+    cpl
+    jr _ca_store
+_ca_vertical:
+    ld a, (main_dir)
+    or a
+    ld a, CAR_Y(ix)
+    jr z, _ca_store
+    cpl
+_ca_store:
+    ld CAR_ALONG(ix), a
     ret
 
 ;; Change lane when a slower car sets the pace, the straight is long enough and a
@@ -1410,7 +1514,8 @@ _tr_car:
     cp CAR_WP(iy)
     jr z, _tr_same
     inc a
-    cp #WP_COUNT
+    ld hl, #wp_count
+    cp (hl)
     jr c, _tr_next
     xor a
 _tr_next:
@@ -1418,8 +1523,8 @@ _tr_next:
     jr nz, _tr_skip
     jr _tr_ahead
 _tr_same:
-    ld a, CAR_DIST(iy)
-    cp CAR_DIST(ix)
+    ld a, CAR_ALONG(iy)
+    cp CAR_ALONG(ix)
     jr nc, _tr_skip
 _tr_ahead:
     ;; A car in the other lane is not in the way, unless one of the two is changing
@@ -1466,7 +1571,8 @@ _tr_skip:
     ld de, #CAR_SIZE
     add iy, de
     pop bc
-    djnz _tr_car
+    dec b
+    jp nz, _tr_car
     ret
 
 ;; In: HL = table, A = index. Out: A = entry. Modified: F,DE,HL
@@ -1495,11 +1601,13 @@ stop_speed:
     ld e, a
     ld a, #DIST_MAX
     ret z
-    ld a, e                      ;; STOP_STEP = 5
+    ld a, (line_x)
+    sub #STOP_X
+    ld d, a
+    ld a, e                      ;; STOP_STEP = 4
     add a, a
     add a, a
-    add a, e
-    add a, #STOP_X
+    add a, d
     ld e, a
     ld a, CAR_X(ix)
     sub e

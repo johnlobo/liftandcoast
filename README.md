@@ -1,15 +1,20 @@
 # LIFT AND COAST
 
 Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
-Cuatro coches autónomos dan vueltas a un circuito: 8 waypoints (uno por curva), giran en arco con 16 direcciones,
-levantan el pie antes de cada curva y adelantan por otro de los tres carriles gracias al rebufo.
-El ritmo de cada coche varía en cada vuelta.
-Cada curva tiene su velocidad (`corner_speed` en `main.s`) y cada coche su carácter: frena tarde o sale mejor
+Cuatro coches autónomos corren en uno de cinco circuitos: giran en arco con 16 direcciones, levantan el pie antes
+de cada curva y adelantan por otro de los tres carriles gracias al rebufo. El ritmo de cada coche varía en cada
+vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza.
+El empuje, el box y los neumáticos del panel aún no hacen nada.
+
+Los circuitos son datos: la lista `CIRCUITS` de `scripts/gen_circuits.py` (esquinas sobre una rejilla de 5 x 3,
+velocidad de cada curva, combustible y vueltas) genera `circuits.s`. Para añadir uno, edita la lista y ejecuta el
+script y `glasnost build`; el motor copia sus tablas a RAM al elegirlo (`circuit_load`).
+Cada curva tiene su velocidad (en `CIRCUITS`) y cada coche su carácter: frena tarde o sale mejor
 (los dos últimos campos de `CAR`).
 El combustible no alcanza para la carrera a fondo: cada vuelta el coche calcula si le llega y levanta antes
 (`fuel_plan`) o ataca. Quema `burn_rate` por frame con gas, nada al coastear o frenar; el rebufo no gasta más.
 La barra del HUD es el depósito; vacío, el coche va a `MIN_SPEED`.
-La carrera dura `RACE_LAPS` vueltas; el HUD muestra la vuelta, el orden y la vuelta de cada coche. Los coches
+La carrera dura las vueltas del circuito; el HUD muestra la vuelta, el orden y la vuelta de cada coche. Los coches
 esperan en la línea de meta hasta que se pulsa una tecla; al acabar, cada uno se para pasada la
 meta y, cuando han llegado todos, vuelven a ella.
 
@@ -23,14 +28,14 @@ glasnost config --title "OTRO TITULO"   # cambia título, vídeo o memoria exten
 `python3 -m unittest discover -s tests -v` (tras compilar) juega en BluePixel headless y
 comprueba vueltas completas, coche siempre en asfalto, 50 pasos por segundo y pantalla limpia.
 
-Las esquinas redondeadas de la pista salen de `scripts/gen_corners.py` (`corner_*.png`) y se colocan
-en la tabla `track_corners` de `main.s`.
+Las esquinas redondeadas de la pista salen de `scripts/gen_corners.py` (`corner_*.png`) y las coloca
+`gen_circuits.py`.
 
 Los sprites del coche salen de `scripts/gen_car.py`, que escribe `assets/src/car.png`
-(16 direcciones de 6x12 píxeles). Para cambiarlos: edita el script o el PNG y ejecuta
+(16 direcciones de 4x8 píxeles). Para cambiarlos: edita el script o el PNG y ejecuta
 `glasnost build`, que regenera `assets/generated/`. El script sobrescribe el PNG.
 
-Tu código está en `main.s` y `common.inc`. Lo que escribe `glasnost`
+Tu código está en `main.s` y `common.inc` (`circuits.s` es generado). Lo que escribe `glasnost`
 (`generated/`, y las claves `name`, `amsdos_name`, `profile`, `transparency` y
 `extended_memory` de `glasnost.manifest.json`) se regenera con `glasnost config`: no lo
 edites a mano. Para usar un sistema del framework añade su componente

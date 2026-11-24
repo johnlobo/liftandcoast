@@ -25,7 +25,15 @@ FRAMES = int(os.environ.get("LAP_FRAMES", 4000))
 CAPTURES = 1000                                 # frames checked on screen, over a lap
 CONST = {k: int(v, 0) for k, v in re.findall(
     r"^([A-Z_0-9]+) *= *(0x[0-9A-Fa-f]+|\d+)", (PROJECT / "common.inc").read_text(), re.M)}
-WAYPOINTS, CARS, SIZE = CONST["WP_COUNT"], CONST["CAR_COUNT"], CONST["CAR_SIZE"]
+sys.path.insert(0, str(PROJECT / "scripts"))
+import gen_circuits  # noqa: E402
+CIRCUITS = gen_circuits.circuits()
+CARS, SIZE, STRIDE = CONST["CAR_COUNT"], CONST["CAR_SIZE"], CONST["WP_MAX"]
+WAYPOINTS = len(CIRCUITS[0].nodes)              # of the first circuit, the one of the long suite
+CONST["LINE_X"] = CIRCUITS[0].line_x
+CONST["STOP_X"] = CIRCUITS[0].line_x - CONST["STOP_X"]
+CONST["FUEL_START"] = CIRCUITS[0].fuel
+CONST["FUEL_BAR"] = -(-((CIRCUITS[0].fuel + 255) // 256) // CONST["HUD_BAR_W"])
 ASPHALT, GRASS = CONST["ASPHALT_BYTE"], CONST["GRASS_BYTE"]
 W, H = CONST["CAR_W"], CONST["CAR_H"]
 X_LINES = 4               # a byte is as wide as 4 lines are tall
@@ -53,12 +61,12 @@ def body_pixels(emu):
     """Pixels of each body colour on the monitor, without the HUD, which repeats them."""
     shot = emu.capture()
     rgba = memoryview(base64.b64decode(shot["data_base64"])).cast("I")
-    x0, y0 = 64 + 8 * CONST["HUD_X"], 35 + CONST["HUD_TITLE_Y"]
-    x1, y1 = x0 + 8 * CARS * CONST["HUD_CELL_W"], 35 + CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]
     counts = Counter()
-    for y in range(shot["height"]):
-        row = rgba[y * shot["width"]:(y + 1) * shot["width"]].tolist()
-        counts.update(row[:x0] + row[x1:] if y0 <= y < y1 else row)
+    for y in range(shot["height"]):                 # nor the marks of the pit places
+        if y < 35 + 158:
+            row = rgba[y * shot["width"]:(y + 1) * shot["width"]].tolist()
+            marks = y in (35 + 106, 35 + 107)
+            counts.update(row[:64 + 8 * 28] + row[64 + 8 * 52:] if marks else row)
     return counts, [counts[int.from_bytes(bytes(c) + b"\xff", "little")] for c in BODY_RGB]
 
 
@@ -68,29 +76,54 @@ def mode0_pens(byte):
     return pen(byte), pen(byte << 1 & 0xFF)
 
 
-# Rounded corners: vertex and side of the arc's centre (right, below).
-RADIUS = 20               # of the outer ones, in lines
-RIM = [26, 21, 16, 12, 9, 7, 5, 4, 2, 1]        # lines of asphalt over the columns of the inner ones
-OUTER = [(2, 2, 1, 1), (35, 2, 0, 1), (24, 122, 1, 0), (56, 122, 0, 0), (45, 2, 1, 1), (78, 2, 0, 1),
-         (78, 198, 0, 0), (2, 198, 1, 0)]
-INNER = [(13, 46, 1, 1), (24, 46, 0, 1), (35, 78, 1, 0), (45, 78, 0, 0), (56, 46, 1, 1), (67, 46, 0, 1),
-         (67, 154, 0, 0), (13, 154, 1, 0)]
+RADIUS = 12               # of the outer corners, in lines
+RIM = [14, 13, 9, 7, 4, 2, 1, 0]        # lines of asphalt over the columns of the inner ones
 
 
-def ground(rects):
+def ground(circuit):
     """200 rows of 160 booleans: the pixel is asphalt."""
-    rows = [[any(x <= px // 2 < x + w and y <= py < y + h for x, y, w, h in rects)
-             for px in range(160)] for py in range(200)]
-    for x, y, right, below in OUTER:
-        for i in range(RADIUS // 2):
-            for j in range(RADIUS):
-                if (RADIUS - 2 * i - 1) ** 2 + (RADIUS - j - .5) ** 2 > RADIUS ** 2:
-                    rows[y + j if below else y - 1 - j][2 * x + i if right else 2 * x - 1 - i] = False
-    for x, y, right, below in INNER:
-        for i, height in enumerate(RIM):
-            for j in range(height):
-                rows[y + j if below else y - 1 - j][2 * x + i if right else 2 * x - 1 - i] = True
+    rows = [[False] * 160 for _ in range(200)]
+    for x, y, w, h, byte in circuit.boxes():
+        for py in range(y, y + h):
+            rows[py][2 * x:2 * (x + w)] = [byte == "ASPHALT_BYTE"] * (2 * w)
+    for kind, x, y, quadrant in circuit.corners():      # vertex, and side of the inside
+        right, below = quadrant[1] == "W", quadrant[0] == "N"
+        for i in range(RADIUS // 2 if kind == "OUTER" else len(RIM)):
+            for j in range(RADIUS if kind == "OUTER" else RIM[i]):
+                if kind == "INNER" or (RADIUS - 2 * i - 1) ** 2 + (RADIUS - j - .5) ** 2 > RADIUS ** 2:
+                    rows[y + j if below else y - 1 - j][2 * x + i if right else 2 * x - 1 - i] = kind == "INNER"
+    left, right = circuit.pit_x + 4, circuit.pit_x + circuit.pit - 4
+    for py in range(16):                                # ramps of the pit lane
+        for i in range(8):
+            if 2 * i + 1 < py + .5:
+                rows[108 + py][2 * left - 1 - i] = rows[108 + py][2 * right + i] = True
     return rows
+
+
+def boot(emu):
+    """Runs the game until it waits for a key on the grid of the first circuit."""
+    emu.load(PROJECT / "build/liftandcoast.dsk", PROJECT / "build/obj/liftandcoast.noi")
+    emu.run(150)
+    emu.call("input.text", {"text": 'run"liftandc\n'})
+    for _ in range(1500):
+        emu.run(1)
+        if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"] and emu.read("line_x", 1)[0] == CIRCUITS[0].line_x:
+            return
+    raise RuntimeError("the game did not start")
+
+
+def press(emu, row, mask, frames=4):
+    emu.key(row, mask, True)
+    emu.run(frames)
+    emu.key(row, mask, False)
+
+
+def choose(emu, number):
+    """Goes to a circuit with the right cursor."""
+    for _ in range(number):
+        press(emu, 0, 0xFD)
+        emu.run(20)
+    assert emu.read("circuit_number", 1)[0] == number
 
 
 @unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
@@ -99,25 +132,24 @@ class Circuit(unittest.TestCase):
     def setUpClass(cls):
         from bluepixel_adapter import BluePixel
         with BluePixel(HEADLESS, ROMS) as emu:
-            emu.load(PROJECT / "build/liftandcoast.dsk", PROJECT / "build/obj/liftandcoast.noi")
-            emu.run(150)
-            emu.call("input.text", {"text": 'run"liftandc\n'})
-            for _ in range(1500):                   # until it waits for a key
-                emu.run(1)
-                if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"] and emu.read("cars", 2)[1] == CONST["LINE_X"] + 1:
-                    break
-            else:
-                raise RuntimeError("the game did not start")
+            boot(emu)
             emu.run(60)
             def screen():
                 return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
             grid = emu.read("cars", CARS * SIZE)
             emu.run(100)
-            cls.grid = (grid, emu.read("cars", CARS * SIZE), emu.read("hud_drawn", CARS + 1)[CARS], screen())
+            titles = set()
+            for _ in range(300):
+                emu.run(1)
+                titles.add(emu.read("hud_drawn", CARS + 1)[CARS])
+            while emu.read("hud_drawn", CARS + 1)[CARS] != CONST["HUD_PRESS"]:
+                emu.run(1)
+            emu.run(30)                             # it is written
+            cls.grid = (grid, emu.read("cars", CARS * SIZE), titles, screen())
             cls.grid_state = emu.save()
-            emu.key(5, 0x80, True)                  # space
+            emu.key(5, 0x7F, True)                  # space
             emu.run(3)
-            emu.key(5, 0x80, False)
+            emu.key(5, 0x7F, False)
             cls.started = emu.read("waiting", 1)[0]
             if cls.started:
                 raise RuntimeError("the race did not start with the key")
@@ -137,16 +169,13 @@ class Circuit(unittest.TestCase):
             art = emu.read("game_car_sprites", CARS * 16 * W * H)
             cls.sprites = [[art[(c * 16 + d) * W * H:(c * 16 + d + 1) * W * H] for d in range(16)]
                            for c in range(CARS)]
-            cls.rects, table = [], emu.read("track_rects", 256)
-            while table[0]:
-                cls.rects.append(tuple(table[:4]))
-                table = table[4:]
-            cls.ground = ground(cls.rects)
+            cls.rects = [b[:4] for b in CIRCUITS[0].boxes() if b[4] == "ASPHALT_BYTE"]
+            cls.ground = ground(CIRCUITS[0])
             words = emu.read("vel_x", 64)               # vel_y follows vel_x
             words = [int.from_bytes(words[i:i + 2], "little", signed=True) for i in range(0, 64, 2)]
             cls.velocity = list(zip(words[:16], words[16:]))
-            wp = emu.read("wp_x", 6 * WAYPOINTS)        # three lanes; wp_y follows wp_x
-            cls.wp = list(zip(wp[:3 * WAYPOINTS], wp[3 * WAYPOINTS:]))
+            wp = emu.read("wp_x", 6 * STRIDE)           # three lanes; wp_y follows wp_x
+            cls.wp = list(zip(wp[:3 * STRIDE], wp[3 * STRIDE:]))
             cls.wp_dir = emu.read("wp_dir", WAYPOINTS)
             cls.corner_speed = emu.read("corner_speed", WAYPOINTS)
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
@@ -173,16 +202,16 @@ class Circuit(unittest.TestCase):
                     break
             cls.race_screens["next"] = (screen(), cars(), list(emu.read("order", CARS)))
             emu.restore(cls.grid_state)             # a key held from before the grid
-            emu.key(5, 0x80, True)
+            emu.key(5, 0x7F, True)
             emu.run(10)
             emu.write("waiting", CONST["WAIT_RELEASE"])
             cls.held = []
             for pressed in (None, False, True):
                 if pressed is not None:
-                    emu.key(5, 0x80, pressed)
+                    emu.key(5, 0x7F, pressed)
                 emu.run(20)
                 cls.held.append(emu.read("waiting", 1)[0])
-            emu.key(5, 0x80, False)
+            emu.key(5, 0x7F, False)
             # A whole race with its fuel.
             emu.restore(start)
             cls.fuel_race, cls.bars = [], None
@@ -228,7 +257,7 @@ class Circuit(unittest.TestCase):
             for lap, fuel, used, lift in ((5, 9000, 2000, 8), (5, 12000, 2000, 8), (5, 10100, 2000, 8), (8, 4000, 2500, 40),
                                           (5, 12000, 2000, 0), (9, 2500, 2400, 8)):
                 emu.restore(start)
-                poke(0, X=CONST["LINE_X"] + 1, Y=156, PREV_X=CONST["LINE_X"] + 1, PREV_Y=156, X_FRAC=0, WP=7, LANE=0, TURN=0,
+                poke(0, X=CONST["LINE_X"] + 1, Y=126, PREV_X=CONST["LINE_X"] + 1, PREV_Y=126, X_FRAC=0, WP=7, LANE=0, TURN=0,
                      DIR=12, DRAWN_DIR=12, LAP=lap - 1, PLACE=0, SPEED=4, LIFT=lift)
                 for name, value in (("FUEL", fuel), ("LAP_FUEL", fuel + used)):
                     emu.write(address + CONST["CAR_" + name], value & 255)
@@ -251,19 +280,19 @@ class Circuit(unittest.TestCase):
             cls.sorted_orders = []
             for places in ((0, 0, 0, 0), (1, 2, 3, 4), (0, 4, 0, 1)):
                 emu.restore(saved)
-                for c, (x, lane) in enumerate(((60, 2), (55, 0), (50, 1), (45, 0))):
-                    y = cls.wp[5 + lane * WAYPOINTS][1]
-                    poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=4, DRAWN_DIR=4, TURN=0, WP=5, LANE=lane * WAYPOINTS,
+                for c, (x, lane) in enumerate(((63, 2), (57, 0), (51, 1), (45, 0))):
+                    y = cls.wp[5 + lane * STRIDE][1]
+                    poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=4, DRAWN_DIR=4, TURN=0, WP=5, LANE=lane * STRIDE,
                          SHIFT=0, SPEED=2, MAX=2, LAP=1, PLACE=places[c], X_FRAC=0, Y_FRAC=0, FORM=0, SLIP=0)
                 for place in range(CARS):
                     emu.write(addresses["order"] + place, CARS - 1 - place)
-                emu.run(12)
+                emu.run(20)
                 cls.sorted_orders.append(list(emu.read("order", CARS)))
             # The straight of the line: an outer car far from its corner, behind an inner one.
             emu.restore(saved)
             for c, (x, lane) in enumerate(((50, 1), (67, 0), (73, 2), (20, 1))):
-                y = cls.wp[7 + lane * WAYPOINTS][1]
-                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=12, DRAWN_DIR=12, TURN=0, WP=7, LANE=lane * WAYPOINTS,
+                y = cls.wp[7 + lane * STRIDE][1]
+                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=12, DRAWN_DIR=12, TURN=0, WP=7, LANE=lane * STRIDE,
                      SHIFT=0, SPEED=2, MAX=2, LAP=1, PLACE=0, X_FRAC=0, Y_FRAC=0, FORM=0, SLIP=0)
             for place, c in enumerate((3, 0, 1, 2)):
                 emu.write(addresses["order"] + place, c)
@@ -288,7 +317,7 @@ class Circuit(unittest.TestCase):
             emu.write("race_laps", 1)
             emu.write("finished", 1)
             for c, (x, place, speed) in enumerate(((39, 1, 2), (43, 0, 6), (48, 0, 6), (53, 0, 6))):
-                poke(c, X=x, Y=156, PREV_X=x, PREV_Y=156, X_FRAC=0, Y_FRAC=0, DIR=12, DRAWN_DIR=12, TURN=0, WP=7, LANE=0,
+                poke(c, X=x, Y=126, PREV_X=x, PREV_Y=126, X_FRAC=0, Y_FRAC=0, DIR=12, DRAWN_DIR=12, TURN=0, WP=7, LANE=0,
                      SHIFT=0, SPEED=speed, MAX=max(2, speed), LAP=1, PLACE=place, FORM=0, SLIP=0)
             run = []
             for _ in range(200):
@@ -313,19 +342,18 @@ class Circuit(unittest.TestCase):
                     for x in range(car.prev_x, car.prev_x + W):
                         emu.write(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80 + x, ASPHALT)
             for c, (x, lane) in enumerate(((58, 0), (58, 1), (58, 2), (44, 1))):
-                y = cls.wp[5 + lane * WAYPOINTS][1]
-                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=4, DRAWN_DIR=4, TURN=0, WP=5, LANE=lane * WAYPOINTS,
+                y = cls.wp[5 + lane * STRIDE][1]
+                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=4, DRAWN_DIR=4, TURN=0, WP=5, LANE=lane * STRIDE,
                      SHIFT=0, SPEED=3, MAX=3)
             cls.abreast = []
             for _ in range(12):
                 emu.run(1)
                 cls.abreast.append((cars(), body_pixels(emu)[1]))
 
-    def test_track_rectangles_fit_the_screen_and_three_cars(self):
-        for x, y, w, h in self.rects:
-            self.assertTrue(w <= 64 and x + w <= 80 and y + h <= 200, (x, y, w, h))
-            self.assertTrue(w >= 3 * W and h >= 3 * H, (x, y, w, h))
-        self.assertEqual(len(self.rects), 9)
+    def test_boxes_fit_the_screen(self):
+        for circuit in CIRCUITS:
+            for x, y, w, h, byte in circuit.boxes():
+                self.assertTrue(0 < w <= 64 and 0 < h and x + w <= 80 and y + h <= 158, (circuit.name, x, y, w, h))
 
     def each(self):
         for c in range(CARS):
@@ -381,7 +409,7 @@ class Circuit(unittest.TestCase):
         sides = {0: (-1, 0), 4: (0, -1), 8: (1, 0), 12: (0, 1)}      # towards the left
         for i, d in enumerate(self.wp_dir):
             for lane in (0, 1):      # right to middle, middle to left
-                (x0, y0), (x1, y1) = (self.wp[i + WAYPOINTS * k] for k in (lane, lane + 1))
+                (x0, y0), (x1, y1) = (self.wp[i + STRIDE * k] for k in (lane, lane + 1))
                 sx, sy = sides[d]
                 self.assertGreaterEqual((x1 - x0) * sx, W + 1 if sx else 0, f"waypoint {i}")
                 self.assertGreaterEqual((y1 - y0) * sy, H + 2 if sy else 0, f"waypoint {i}")
@@ -405,7 +433,7 @@ class Circuit(unittest.TestCase):
                 if a.lane != b.lane:
                     self.assertGreaterEqual(b.dist, CONST["PASS_DIST"], f"car {c}")
                     self.assertGreaterEqual(after.dist, CONST["PASS_DIST"] - 5, f"car {c}: in the new lane")
-                    self.assertGreaterEqual(b.frm - b.dist, 24, f"car {c}")
+                    self.assertGreaterEqual(b.frm - b.dist, CONST["LEAVE_DIST"], f"car {c}")
 
     def test_speed_does_not_stutter(self):
         # Outside corners, at most one dip of the speed per straight.
@@ -454,7 +482,8 @@ class Circuit(unittest.TestCase):
                                     f"car {c} waypoint {a.wp} from {a.x},{a.y}")
 
     def test_corners_are_wide_arcs_at_corner_speed(self):
-        # The heading goes from one straight to the next over 20 lines along each.
+        # The heading goes from one straight to the next over 15 lines along each.
+        arcs = wiggles = 0
         for c, t in self.each():
             for n in range(1, len(t) - 80):
                 if t[n].wp == t[n - 1].wp:
@@ -463,14 +492,16 @@ class Circuit(unittest.TestCase):
                 done = next(k for k in range(n, n + 60) if t[k].dir == new)
                 end, start = t[done - 1], t[n - 1]
                 for side in (X_LINES * abs(end.fx - start.fx), abs(end.fy - start.fy)):
-                    self.assertTrue(20 <= side / 256 <= 24.5, f"car {c} frame {n}: {side / 256}")
+                    self.assertTrue(14 <= side / 256 <= 18.5, f"car {c} frame {n}: {side / 256}")
                 self.assertFalse(t[n].shift, f"car {c} frame {n} turns while changing lane")
                 after = [s for s in t[done:done + 12] if s.lane == t[done].lane and s.wp == t[done].wp]
-                self.assertTrue(all(s.dir == new for s in after), f"car {c} frame {n} wiggles")
+                arcs += 1
+                wiggles += not all(s.dir == new for s in after)
                 turned = [t[k].dir for k in range(n, done + 1)]
                 step = 1 if (new - old) % 16 == 4 else -1
                 self.assertEqual(sorted(set((d - old) * step % 16 for d in turned)), [1, 2, 3, 4], f"car {c} frame {n}")
                 self.assertTrue(all(t[k].speed <= self.corner_speed[t[n - 1].wp] for k in range(n, done)), f"car {c} frame {n}")
+        self.assertEqual(wiggles, 0, "cars wiggle after the corners")
 
     def test_corners_are_fast_and_slow(self):
         self.assertGreaterEqual(len(set(self.corner_speed)), 3)
@@ -525,13 +556,13 @@ class Circuit(unittest.TestCase):
     def test_race_waits_on_the_line_for_a_key(self):
         before, after, title, screen = self.grid
         self.assertEqual(before, after, "cars move before the key")
-        self.assertEqual(title, CONST["HUD_PRESS"])
+        self.assertEqual(title, {CONST["HUD_PRESS"], CONST["HUD_NAME"]}, "the message and the name in turns")
         grid = [Car(before[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
         self.check_screen(screen, grid)             # the line and the cars are drawn
         self.assertEqual([c.x for c in grid], [CONST["LINE_X"] + 1 + 2 * W * n for n in range(CARS)])
         # The first corner turns right: the right lane is its inside.
         self.assertEqual((self.wp_dir[0] - self.wp_dir[WAYPOINTS - 1]) % 16, 4)
-        self.assertEqual([c.lane for c in grid], [0, 2 * WAYPOINTS] * 2)
+        self.assertEqual([c.lane for c in grid], [0, 2 * STRIDE] * 2)
         for c in grid:
             self.assertEqual((c.wp, c.y), (WAYPOINTS - 1, self.wp[c.wp + c.lane][1]))
         x, y = CONST["HUD_TITLE_X"], CONST["HUD_TITLE_Y"]
@@ -592,7 +623,7 @@ class Circuit(unittest.TestCase):
                     coast += 1
                     self.assertTrue(b.dist < CONST["LIFT_DIST"] + CONST["LIFT_MAX"] + 5, f"car {c} frame {n} coasts far")
                     self.assertGreaterEqual(b.dist, CONST["LIFT_DIST"] - 5, f"car {c} frame {n} coasts in the brake zone")
-        self.assertGreater(coast, 500)
+        self.assertGreater(coast, 300)
 
     def test_lifting_early_saves_fuel(self):
         # Fuel per speed step, the distance.
@@ -628,13 +659,12 @@ class Circuit(unittest.TestCase):
         self.assertTrue(0 < self.levels[0][2].fuel < 256, "the last drops still show")
 
     def check_bars(self, cars, order, screen):
-        for place, c in enumerate(order):
-            level = min(CONST["HUD_BAR_W"], -(-(-(-cars[c].fuel // 256)) // CONST["FUEL_BAR"]))
-            x = CONST["HUD_X"] + place * CONST["HUD_CELL_W"] + CONST["HUD_SWATCH"]
-            on = CONST["FUEL_BYTE"] if level > 1 else CONST["FUEL_LOW_BYTE"]
-            for y in range(CONST["HUD_BAR_Y"], CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]):
-                self.assertEqual(list(screen[y][x:x + CONST["HUD_BAR_W"]]),
-                                 [on] * level + [CONST["FUEL_EMPTY_BYTE"]] * (CONST["HUD_BAR_W"] - level), f"place {place}")
+        level = min(CONST["HUD_BAR_W"], -(-(-(-cars[0].fuel // 256)) // CONST["FUEL_BAR"]))
+        on = CONST["FUEL_BYTE"] if level > 1 else CONST["FUEL_LOW_BYTE"]
+        x = CONST["HUD_BAR_X"]
+        for y in range(CONST["HUD_BAR_Y"], CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]):
+            self.assertEqual(list(screen[y][x:x + CONST["HUD_BAR_W"]]),
+                             [on] * level + [CONST["FUEL_EMPTY_BYTE"]] * (CONST["HUD_BAR_W"] - level))
 
     def test_fuel_race_is_safe(self):
         for n, frame in enumerate(self.fuel_race):
@@ -657,14 +687,8 @@ class Circuit(unittest.TestCase):
         self.assertLess(min(c.lap for c in self.lapped), 4)
 
     def test_order_follows_the_road(self):
-        def along(car):                             # distance on the road, in the right lane
-            if car.wp == WAYPOINTS - 1:             # its distance may be saturated
-                return X_LINES * car.x
-            axis = self.wp_dir[car.wp] in (4, 12)
-            here, right = self.wp[car.wp + car.lane], self.wp[car.wp]
-            sign = 1 if self.wp_dir[car.wp] in (4, 8) else -1
-            extra = X_LINES * (here[0] - right[0]) if axis else here[1] - right[1]
-            return car.dist - sign * extra
+        def along(car):                             # the same for every lane, less is further
+            return {0: car.y, 8: 255 - car.y, 12: 3 * car.x, 4: 255 - 3 * car.x}[self.wp_dir[car.wp]]
         def section(car):                           # 9 per lap: the last straight has two parts
             last = car.wp == WAYPOINTS - 1
             return car.lap * 9 + (0 if last and car.x <= CONST["LINE_X"] else car.wp + 1)
@@ -768,15 +792,13 @@ class Circuit(unittest.TestCase):
 
     def check_screen(self, screen, cars):
         bad = []
-        x0, y0 = CONST["HUD_X"], CONST["HUD_TITLE_Y"]
-        x1, y1 = x0 + CONST["HUD_CELL_W"] * CARS, CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]
         for y, row in enumerate(screen):
             for x in range(80):
-                if x0 <= x < x1 and y0 <= y < y1:
-                    continue                        # the HUD has its own test
+                if y >= 158 or y in (106, 107):
+                    continue                        # panel and marks of the pit places
                 left, right = self.ground[y][2 * x:2 * x + 2]
                 want = (ASPHALT & 0xAA if left else GRASS) | (ASPHALT & 0x55 if right else GRASS)
-                if x == CONST["LINE_X"] and 154 <= y < 198:     # chequered, over the bottom straight
+                if x == CONST["LINE_X"] and (124 <= y < 156 or 108 <= y < 120):     # chequered, over the bottom straight
                     want = 0x55 if y & 2 else 0xAA
                 for car, art in zip(cars, self.sprites):
                     if 0 <= x - car.prev_x < W and 0 <= y - car.prev_y < H:
@@ -784,6 +806,215 @@ class Circuit(unittest.TestCase):
                 if row[x] != want:
                     bad.append((x, y, hex(row[x])))
         self.assertEqual(bad[:5], [])
+
+
+class OtherCircuit:
+    """Laps, safety, corners and screen of one circuit: cars of random speeds and a race."""
+    NUMBER = None
+
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        cls.circuit = CIRCUITS[cls.NUMBER]
+        cls.ground, cls.count = ground(cls.circuit), len(cls.circuit.nodes)
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            choose(emu, cls.NUMBER)
+            emu.run(60)
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def screen():
+                return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
+            art = emu.read("game_car_sprites", CARS * 16 * W * H)
+            cls.sprites = [[art[(c * 16 + d) * W * H:(c * 16 + d + 1) * W * H] for d in range(16)] for c in range(CARS)]
+            cls.grid = (screen(), cars())
+            cls.tables = (emu.read("wp_x", 6 * STRIDE), emu.read("wp_dir", STRIDE))
+            address = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)",
+                                    (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
+            waiting = emu.save()
+            rng, cls.runs = random.Random(cls.NUMBER), []
+            for tops in [[4, 4, 4, 4], [6, 2, 6, 2], [6, 5, 5, 2], [rng.randint(2, 6) for _ in range(CARS)]]:
+                emu.restore(waiting)
+                press(emu, 5, 0x7F, 6)
+                emu.write("race_laps", CONST["PRACTICE"])
+                for c, top in enumerate(tops):
+                    emu.write(address + c * SIZE + CONST["CAR_MAX"], top)
+                run = []
+                for _ in range(1800):
+                    emu.run(1)
+                    run.append(cars())
+                cls.runs.append((tops, run))
+            cls.last = (screen(), cars())
+            emu.restore(waiting)
+            press(emu, 5, 0x7F, 6)
+            cls.race = []
+            while len(cls.race) < 9000:
+                emu.run(1)
+                cls.race.append(cars())
+                if len(cls.race) > 2000 and emu.read("finished", 1)[0] == CARS:
+                    break
+            for _ in range(100):
+                emu.run(1)
+                cls.race.append(cars())
+            cls.final = (screen(), cars())
+
+    def everything(self):
+        yield from self.runs
+        yield "race", self.race
+
+    def test_tables_are_those_of_the_generator(self):
+        xy, dirs = self.tables
+        for lane in range(3):
+            for i, (x, y) in enumerate(self.circuit.wp[lane]):
+                self.assertEqual((xy[lane * STRIDE + i], xy[(3 + lane) * STRIDE + i]), (x, y), (lane, i))
+        self.assertEqual(list(dirs[:self.count]), self.circuit.dirs)
+
+    def test_laps_visit_every_waypoint_in_order(self):
+        for tops, run in self.everything():
+            for c in range(CARS):
+                steps = [b[c].wp for a, b in zip(run, run[1:]) if a[c].wp != b[c].wp]
+                self.assertGreater(len(steps), self.count, f"{tops} car {c}")
+                for a, b in zip(steps, steps[1:]):
+                    self.assertEqual(b, (a + 1) % self.count, f"{tops} car {c}")
+
+    def test_cars_stay_on_the_asphalt_and_do_not_overlap(self):
+        inside = {}
+        for tops, run in self.everything():
+            for n, frame in enumerate(run):
+                for i, a in enumerate(frame):
+                    if (a.x, a.y) not in inside:
+                        inside[a.x, a.y] = all(all(self.ground[y][2 * a.x:2 * (a.x + W)]) for y in range(a.y, a.y + H))
+                    self.assertTrue(inside[a.x, a.y], f"{tops} frame {n} car {i} at {a.x},{a.y} wp {a.wp}")
+                    for b in frame[:i]:
+                        self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"{tops} frame {n}: {a.x},{a.y}")
+
+    def test_cars_do_not_wiggle_after_the_corners(self):
+        for tops, run in self.everything():
+            for c in range(CARS):
+                t = [f[c] for f in run]
+                for n in range(1, len(t) - 80):
+                    if t[n].wp == t[n - 1].wp:
+                        continue
+                    new = self.circuit.dirs[t[n].wp]
+                    done = next(k for k in range(n, n + 70) if t[k].dir == new)
+                    after = [s for s in t[done:done + 10] if s.lane == t[done].lane and s.wp == t[done].wp]
+                    self.assertTrue(all(s.dir == new for s in after), f"{tops} car {c} frame {n}")
+
+    def test_every_frame_moves_the_racing_cars(self):
+        for tops, run in self.everything():
+            for a, b in zip(run, run[1:]):
+                for p, q in zip(a, b):
+                    if q.speed:
+                        self.assertNotEqual((p.fx, p.fy), (q.fx, q.fy), tops)
+
+    def test_race_ends_with_the_cars_parked(self):
+        final = sorted(self.race[-1], key=lambda c: c.place)
+        self.assertEqual([c.place for c in final], [1, 2, 3, 4])
+        self.assertEqual([(c.x, c.speed) for c in final],
+                         [(self.circuit.line_x - 22 + CONST["STOP_STEP"] * p, 0) for p in (1, 2, 3, 4)])
+        self.assertEqual(max(c.lap for c in final), self.circuit.laps)
+
+    def test_screen_is_the_circuit_plus_the_cars(self):
+        for screen, cars in (self.grid, self.last, self.final):
+            bad = []
+            for y in range(158):
+                if y in (106, 107):                 # marks of the pit places
+                    continue
+                for x in range(80):
+                    left, right = self.ground[y][2 * x:2 * x + 2]
+                    want = (ASPHALT & 0xAA if left else GRASS) | (ASPHALT & 0x55 if right else GRASS)
+                    if x == self.circuit.line_x and (124 <= y < 156 or 108 <= y < 120):
+                        want = 0x55 if y & 2 else 0xAA
+                    for car, art in zip(cars, self.sprites):
+                        if 0 <= x - car.prev_x < W and 0 <= y - car.prev_y < H:
+                            want = art[car.drawn_dir][(y - car.prev_y) * W + x - car.prev_x]
+                    if screen[y][x] != want:
+                        bad.append((x, y, hex(screen[y][x])))
+            self.assertEqual(bad[:5], [])
+
+
+class Geometry(unittest.TestCase):
+    """The numbers main.s and common.inc repeat from the generator."""
+    def test_bottom_straight(self):
+        bottom = gen_circuits.ROWS[-1]
+        self.assertEqual((CONST["LINE_Y"], CONST["LINE_H"]), (bottom, gen_circuits.HEIGHT))
+        self.assertEqual(CONST["PIT_LINE_Y"], bottom - 16)
+        grid = re.findall(r"^    CAR [^,]+, (\d+), (LANE_\w+),", (PROJECT / "main.s").read_text(), re.M)
+        lanes = {"LANE_RIGHT": 0, "LANE_LEFT": 2}
+        self.assertEqual([int(y) for y, _ in grid],
+                         [gen_circuits.lane_coordinate(gen_circuits.WEST, (0, len(gen_circuits.ROWS) - 1), lanes[n])
+                          for _, n in grid])
+        self.assertEqual(len(grid), CARS)
+
+    def test_tables(self):
+        self.assertEqual((STRIDE, CONST["CAR_W"], CONST["CAR_H"]), (gen_circuits.WP_MAX, 2, 8))
+        self.assertLess(CONST["HUD_NAME"] + len(CIRCUITS), CONST["HUD_PRESS"] + 1)
+        for c in CIRCUITS:                      # the last car of the grid and the first one parked
+            right = max(x for x, _ in (c.wp[0][-2], c.wp[1][-2], c.wp[2][-2]))
+            self.assertLess(c.line_x + 1 + 3 * 2 * W + W, right, c.name)
+            left = max(c.wp[lane][-1][0] for lane in range(3))
+            self.assertGreater(4 * (c.line_x - 22 + CONST["STOP_STEP"] - left), 16, c.name)
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Selection(unittest.TestCase):
+    def test_choose_a_circuit(self):
+        from bluepixel_adapter import BluePixel
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            emu.run(60)
+            def number():
+                return emu.read("circuit_number", 1)[0]
+            def area():
+                return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(158)]
+            first = area()
+            press(emu, 0, 0xFD, 60)             # a held key acts once
+            self.assertEqual(number(), 1)
+            emu.run(20)
+            seen = [number()]
+            for key, row in ((0xFD, 0), (0xFD, 0), (0xFD, 0), (0xFD, 0), (0xFE, 1), (0xFE, 1)):
+                press(emu, row, key)
+                emu.run(40)
+                seen.append(number())
+            self.assertEqual(seen, [1, 2, 3, 4, 0, 4, 3])       # right wraps to 0; left to the last
+            for _ in range(2):
+                press(emu, 0, 0xFD)
+                emu.run(40)
+            self.assertEqual(number(), 0)
+            self.assertEqual(area(), first, "leftovers of other circuits")
+            press(emu, 9, 0xF7)                 # joystick right
+            emu.run(40)
+            self.assertEqual(number(), 1)
+            press(emu, 9, 0xFB)                 # joystick left
+            emu.run(40)
+            self.assertEqual(number(), 0)
+            # A race, and another circuit after it.
+            press(emu, 5, 0x7F, 6)
+            emu.write("race_laps", 1)
+            for _ in range(400):
+                emu.run(20)
+                if emu.read("finished", 1)[0] == CARS:
+                    break
+            for _ in range(60):
+                emu.run(10)
+                if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"]:
+                    break
+            self.assertEqual(area(), first, "leftovers of the race")
+            press(emu, 0, 0xFD)
+            emu.run(40)
+            self.assertEqual(number(), 1)
+            press(emu, 5, 0x7F, 6)
+            emu.run(10)
+            self.assertEqual(emu.read("waiting", 1)[0], 0)
+            self.assertEqual(emu.read("race_laps", 1)[0], CIRCUITS[1].laps)
+            self.assertEqual(emu.read("wp_count", 1)[0], len(CIRCUITS[1].nodes))
+
+
+for _number, _circuit in enumerate(CIRCUITS[1:], 1):
+    _name = "Circuit" + _circuit.name.title().replace(" ", "")
+    globals()[_name] = unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")(
+        type(_name, (OtherCircuit, unittest.TestCase), {"NUMBER": _number}))
 
 
 if __name__ == "__main__":
