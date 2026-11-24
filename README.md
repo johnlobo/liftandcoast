@@ -6,6 +6,9 @@ levantan el pie antes de cada curva y adelantan por otro de los tres carriles gr
 El ritmo de cada coche varía en cada vuelta.
 Cada curva tiene su velocidad (`corner_speed` en `main.s`) y cada coche su carácter: frena tarde o sale mejor
 (los dos últimos campos de `CAR`).
+La carrera dura `RACE_LAPS` vueltas; el HUD muestra la vuelta, el orden y la vuelta de cada coche. Los coches
+esperan en la línea de meta hasta que se pulsa una tecla; al acabar, cada uno se para pasada la
+meta y, cuando han llegado todos, vuelven a ella.
 
 ```sh
 glasnost build      # compila a build/ (LIFTANDC.BIN, .CDT y .DSK)

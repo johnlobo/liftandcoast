@@ -4,13 +4,24 @@
 
 .area _DATA
 
-;; Starting grid. Cars of one lane must start FOLLOW_DIST or more apart: closer than
-;; 24 lines they would overlap in the corners, and nothing slows a car below MIN_SPEED.
-cars::
-    CAR 67, 100, 8, 4, 6, 0, 0, 1
-    CAR 67, 56, 8, 4, 6, 1, 8, 0
-    CAR 55, 32, 4, 4, 5, 2, 8, 0
-    CAR 53, 70, 0, 4, 4, 3, 0, 1
+cars:: .ds CAR_COUNT * CAR_SIZE  ;; copied from grid at the start of a race
+order:: .ds CAR_COUNT            ;; numbers of the cars from first to last
+finished:: .db 0                 ;; cars that have seen the chequered flag
+waiting:: .db 0                  ;; WAIT_RELEASE or WAIT_PRESS before a race, 0 in it
+race_laps:: .db RACE_LAPS
+result_time:: .db 0              ;; frames left of the result, once all have finished
+rank_pos: .db 0                  ;; place compared with the next one in this frame
+hud_item: .db 0                  ;; item of the HUD checked in this frame
+hud_lap_text: .ascii "   LAP "
+hud_lap_digit: .ascii "1"
+    .ascii "/"
+    .db 0x30 + RACE_LAPS
+    .asciz "   "
+hud_next: .dw hud_none           ;; next character of the title
+hud_next_x: .db 0
+hud_char: .db 0                  ;; string of one character
+hud_none: .db 0
+hud_drawn:: .ds HUD_ITEMS        ;; what each one shows, HUD_NONE when nothing
 
 main_dir: .db 0                  ;; direction of the straight being driven
 along:    .db 0                  ;; |target - position| along it, and 1 in
@@ -27,6 +38,15 @@ pace:     .db 0                  ;; cruising speed for this frame
 
 .area _CODE
 
+;; Starting grid, in order: two staggered columns, with the length of a car between each
+;; one and the next. The first has its nose on the line, on the inside of the first corner.
+;; Cars of a column are 48 lines apart, more than FOLLOW_DIST.
+grid:
+    CAR GRID_X_1, 156, LANE_RIGHT, 4, 0, 8, 0
+    CAR GRID_X_2, 184, LANE_LEFT, 4, 1, 0, 1
+    CAR GRID_X_3, 156, LANE_RIGHT, 4, 2, 8, 0
+    CAR GRID_X_4, 184, LANE_LEFT, 4, 3, 0, 1
+
 ;; One waypoint per corner for each lane: the line of a car driving on the right
 ;; of the straights, in the middle and on the left. The lines never cross, so cars can go
 ;; side by side through corners.
@@ -42,6 +62,10 @@ wp_y::
 ;; Direction of the straight that ends at each waypoint
 wp_dir:: .db 0, 4, 8, 4, 0, 4, 8, 12
 
+
+;; Lines the straight of each waypoint is longer by in each lane to the left
+lane_length:: .db 14, 16, -14, -16, 14, 16, 14, 16
+
 ;; Top speed through the corner of each waypoint: the U is slow, the outside fast
 corner_speed:: .db 4, 3, 2, 2, 3, 4, 5, 5
 
@@ -49,35 +73,40 @@ corner_speed:: .db 4, 3, 2, 2, 3, 4, 5, 5
 ;; straight, plus the mean delay, half the movement of a frame
 turn_dist:: .db 22, 22, 22, 22, 23, 24, 24, 23, 25
 
+hud_places: .asciz "1    2    3    4"
+hud_finish: .asciz "   FINISH    "
+hud_press:  .asciz "PRESS ANY KEY"
+team_bytes: .db TEAM_0, TEAM_1, TEAM_2, TEAM_3
+
 track_rects::
-    TRACK_RECT 1, 2, 13, 196     ;; left straight
-    TRACK_RECT 1, 2, 35, 44      ;; top left
-    TRACK_RECT 23, 2, 13, 120    ;; U, way down
-    TRACK_RECT 23, 78, 34, 44    ;; U, bottom
-    TRACK_RECT 44, 2, 13, 120    ;; U, way up
-    TRACK_RECT 44, 2, 35, 44     ;; top right
-    TRACK_RECT 66, 2, 13, 196    ;; right straight
-    TRACK_RECT 1, 154, 39, 44    ;; bottom straight, in two halves
-    TRACK_RECT 40, 154, 39, 44
+    TRACK_RECT 2, 2, 11, 196     ;; left straight
+    TRACK_RECT 2, 2, 33, 44      ;; top left
+    TRACK_RECT 24, 2, 11, 120    ;; U, way down
+    TRACK_RECT 24, 78, 32, 44    ;; U, bottom
+    TRACK_RECT 45, 2, 11, 120    ;; U, way up
+    TRACK_RECT 45, 2, 33, 44     ;; top right
+    TRACK_RECT 67, 2, 11, 196    ;; right straight
+    TRACK_RECT 2, 154, 38, 44    ;; bottom straight, in two halves
+    TRACK_RECT 40, 154, 38, 44  
     .db TRACK_END
 
 track_corners::
-    CORNER_OUTER 1, 2, NW
-    CORNER_OUTER 36, 2, NE
-    CORNER_OUTER 23, 122, SW
-    CORNER_OUTER 57, 122, SE
-    CORNER_OUTER 44, 2, NW
-    CORNER_OUTER 79, 2, NE
-    CORNER_OUTER 79, 198, SE
-    CORNER_OUTER 1, 198, SW
-    CORNER_INNER 14, 46, NW
-    CORNER_INNER 23, 46, NE
-    CORNER_INNER 36, 78, SW
-    CORNER_INNER 44, 78, SE
-    CORNER_INNER 57, 46, NW
-    CORNER_INNER 66, 46, NE
-    CORNER_INNER 66, 154, SE
-    CORNER_INNER 14, 154, SW
+    CORNER_OUTER 2, 2, NW
+    CORNER_OUTER 35, 2, NE
+    CORNER_OUTER 24, 122, SW
+    CORNER_OUTER 56, 122, SE
+    CORNER_OUTER 45, 2, NW
+    CORNER_OUTER 78, 2, NE
+    CORNER_OUTER 78, 198, SE
+    CORNER_OUTER 2, 198, SW
+    CORNER_INNER 13, 46, NW
+    CORNER_INNER 24, 46, NE
+    CORNER_INNER 35, 78, SW
+    CORNER_INNER 45, 78, SE
+    CORNER_INNER 56, 46, NW
+    CORNER_INNER 67, 46, NE
+    CORNER_INNER 67, 154, SE
+    CORNER_INNER 13, 154, SW
     .db TRACK_END
 
 ;; 8.8 displacement of one speed step, per heading
@@ -102,16 +131,454 @@ _main::
     call fwk_video_clear_visible
 
     call track_draw
+    ld h, #LINE_Y
+    ld b, #LINE_H
+    call line_draw
+    call fwk_text_init
+    ld hl, #cars                 ;; nothing to wipe: the first race has no cars behind
+    ld de, #cars + 1
+    ld bc, #(CAR_COUNT * CAR_SIZE - 1)
+    ld (hl), #0
+    ldir
+    call hud_init
+    call race_reset
 
 loop:
     call fwk_system_wait_frame
     ld hl, #car_draw             ;; first, ahead of the beam
     call cars_each
+    ld a, (waiting)
+    or a
+    jr z, race_frame
+    call hud_update
+    call start_key
+    jr loop
+race_frame:
     ld hl, #car_drive
     call cars_each
     ld hl, #car_move
     call cars_each
+    ld hl, #car_line
+    call cars_each
+    call rank_update
+    call hud_update
+    call race_end
     jr loop
+
+
+;; The race starts with a key pressed after all were released: the one of RUN, or one
+;; held from before, does not count. Modified: AF,BC,HL
+start_key:
+    call cpct_isAnyKeyPressed_asm    ;; NZ when there is one
+    or a
+    ld hl, #waiting
+    jr z, _sk_released
+    ld a, (hl)
+    cp #WAIT_PRESS
+    ret nz
+    ld (hl), #0
+    ret
+_sk_released:
+    ld (hl), #WAIT_PRESS
+    ret
+
+;; Count the car of IX when it crosses the line: its position before this frame, the
+;; one drawn, was on the other side. Modified: AF,HL
+car_line:
+    ld a, CAR_WP(ix)
+    cp #LINE_WP
+    ret nz
+    ld a, #LINE_X
+    cp CAR_X(ix)
+    ret c                        ;; not there yet
+    cp CAR_PREV_X(ix)
+    ret nc                       ;; already past it
+    jr lap_start
+
+;; Put the cars back on the grid and wait for a key. Modified: AF,BC,DE,HL
+race_reset:
+    ld hl, #grid
+    ld de, #cars
+    ld bc, #(CAR_COUNT * CAR_SIZE)
+    ldir
+    xor a
+    ld (finished), a
+    ld (result_time), a
+    ld a, #WAIT_RELEASE
+    ld (waiting), a
+    xor a
+    ld hl, #order                ;; the grid is in order of position
+    ld b, #CAR_COUNT
+_rr_order:
+    ld (hl), a
+    inc a
+    inc hl
+    djnz _rr_order
+    ret
+
+;; Start another race RESULT_FRAMES after the last car finishes.
+;; Modified: AF,BC,DE,HL,IX
+race_end:
+    ld a, (finished)
+    cp #CAR_COUNT
+    ret nz
+    ld hl, #result_time
+    ld a, (hl)
+    or a
+    jr nz, _re_count
+    ld (hl), #RESULT_FRAMES
+    ret
+_re_count:
+    dec (hl)
+    ret nz
+    ld hl, #car_wipe
+    call cars_each
+    jr race_reset
+
+;; Wipe the drawing of the car of IX. Modified: AF,BC,DE,HL
+car_wipe:
+    ld l, CAR_PREV_X(ix)
+    ld h, CAR_PREV_Y(ix)
+    ld bc, #(CAR_H * 256 + CAR_W)
+    jp wipe
+
+;; The car of IX crosses the line: a lap more, or the end of its race when the laps
+;; are done or another car has finished. Modified: AF,HL
+lap_start:
+    ld a, CAR_PLACE(ix)
+    or a
+    ret nz
+    ld a, (race_laps)
+    cp CAR_LAP(ix)
+    jr z, _ls_flag
+    ld a, (finished)
+    or a
+    jr nz, _ls_flag
+    inc CAR_LAP(ix)
+    ret
+_ls_flag:
+    ld hl, #finished
+    inc (hl)
+    ld a, (hl)
+    ld CAR_PLACE(ix), a
+    ret
+
+;; Compare one pair of neighbours of the order in each frame and swap them when the one
+;; behind is ahead. Modified: AF,BC,DE,HL,IX,IY
+rank_update:
+    ld a, (rank_pos)
+    inc a
+    cp #(CAR_COUNT - 1)
+    jr c, _ru_pair
+    xor a
+_ru_pair:
+    ld (rank_pos), a
+    ld hl, #order
+    ld e, a
+    ld d, #0
+    add hl, de
+    push hl
+    ld a, (hl)
+    inc hl
+    ld c, (hl)
+    push bc
+    call car_ix
+    pop bc
+    push ix
+    pop iy                       ;; IY = the car ahead in the order
+    ld a, c
+    call car_ix                  ;; IX = the next one
+    pop hl
+    ;; A finished car goes before the others, by its place
+    ld a, CAR_PLACE(ix)
+    or a
+    ld b, a
+    ld a, CAR_PLACE(iy)
+    jr z, _ru_racing
+    or a
+    jr z, _ru_swap
+    cp b
+    ret c                        ;; already in order
+    jr _ru_swap
+_ru_racing:
+    or a
+    ret nz
+    ld a, CAR_LAP(ix)
+    cp CAR_LAP(iy)
+    ret c
+    jr nz, _ru_swap
+    call car_section
+    ld c, a
+    push ix
+    push iy
+    pop ix
+    call car_section
+    pop ix
+    ld b, a
+    ld a, c
+    cp b
+    ret c
+    jr nz, _ru_swap
+    push hl                      ;; on the same straight: clearly further along it
+    call rank_distance
+    add a, #RANK_MARGIN
+    ld c, a
+    jr c, _ru_behind
+    push ix
+    push iy
+    pop ix
+    call rank_distance
+    pop ix
+    cp c
+    jr c, _ru_behind
+    jr z, _ru_behind
+    pop hl
+_ru_swap:
+    ld a, (hl)
+    inc hl
+    ld c, (hl)
+    ld (hl), a
+    dec hl
+    ld (hl), c
+    ret
+_ru_behind:
+    pop hl
+    ret
+
+;; Out: A = section of the lap of the car of IX: 0 from the line to the corner after it,
+;; 1 to 7 the other straights, 8 from the last corner to the line. Modified: F
+car_section:
+    ld a, CAR_WP(ix)
+    inc a
+    cp #LINE_WP + 1
+    ret nz
+    ld a, #LINE_X
+    cp CAR_X(ix)
+    ld a, #LINE_WP + 1
+    ret c                        ;; before the line
+    xor a
+    ret
+
+;; Out: A = distance of the car of IX to its corner as if it were on the right lane, plus
+;; RANK_BIAS, saturated. The lanes do not end at the same point: without this a car
+;; on the outside would seem behind. Modified: F,DE,HL
+rank_distance:
+    ld a, CAR_WP(ix)
+    cp #LINE_WP
+    jr z, _rd_line
+    ld hl, #lane_length
+    call table_get
+    ld e, a                      ;; E = signed length of one lane step
+    ld a, CAR_DIST(ix)
+    add a, #RANK_BIAS
+    jr nc, _rd_lanes
+    ld a, #DIST_MAX
+_rd_lanes:
+    ld l, a
+    ld a, CAR_LANE(ix)
+_rd_lane:
+    or a
+    jr z, _rd_done
+    sub #LANE_STEP
+    ld h, a
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    jr _rd_lane
+_rd_done:
+    ld a, l
+    ret
+;; On the straight of the line the distance may be saturated: measure x, in lines, from
+;; the line or from the left edge (car_section tells the two parts apart)
+_rd_line:
+    ld a, CAR_X(ix)
+    sub #(LINE_X + 1)
+    jr nc, _rd_scale
+    add a, #(LINE_X + 1)
+_rd_scale:
+    add a, a
+    add a, a
+    ret
+
+;; In: A = number of a car. Out: IX = its record. Modified: F,B,DE
+car_ix:
+    ld ix, #cars
+    or a
+    ret z
+    ld b, a
+    ld de, #CAR_SIZE
+_ci_next:
+    add ix, de
+    djnz _ci_next
+    ret
+
+;; Place numbers, and everything else of the HUD to be drawn. Modified: AF,BC,DE,HL,IX,IY
+hud_init:
+    ld hl, #hud_drawn
+    ld b, #HUD_ITEMS
+_hi_item:
+    ld (hl), #HUD_NONE
+    inc hl
+    djnz _hi_item
+    ld iy, #hud_places
+    ld c, #HUD_X
+    ld hl, #HUD_CELL_Y
+    call fwk_video_get_ptr
+    jp fwk_text_draw
+
+;; Check one item of the HUD in each frame and draw it if it has changed: the four
+;; places and the title, unless a title is being written. Modified: AF,BC,DE,HL,IX,IY
+hud_update:
+    call hud_glyph
+    ret nz
+    ld a, (hud_item)
+    inc a
+    cp #HUD_ITEMS
+    jr c, _hu_item
+    xor a
+_hu_item:
+    ld (hud_item), a
+    cp #CAR_COUNT
+    jr z, hud_title
+    ld hl, #order
+    call table_get
+    ld c, a                      ;; C = number of the car in this place
+    call car_ix
+    call hud_lap
+    add a, a
+    add a, a
+    or c
+    call hud_changed
+    ret z
+    ;; Swatch of its team, and its lap
+    ld a, c
+    ld hl, #team_bytes
+    call table_get
+    push af
+    ld hl, #HUD_CELL_Y
+    ld a, #HUD_SWATCH
+    call hud_ptr
+    ex de, hl
+    pop af
+    push ix
+    ld bc, #(HUD_SWATCH_H * 256 + HUD_SWATCH_W)
+    call cpct_drawSolidBox_asm
+    ld hl, #HUD_LAP_Y
+    ld a, #HUD_SWATCH + HUD_SWATCH_W + 1
+    call hud_ptr
+    push hl
+    ex de, hl
+    xor a
+    ld bc, #(HUD_DIGIT_H * 256 + HUD_DIGIT_W)
+    call cpct_drawSolidBox_asm
+    pop hl
+    pop ix
+    push hl
+    call hud_lap
+    pop hl
+    jp fwk_text_draw_small_digit
+
+;; LAP of the leader, FINISH from the chequered flag or PRESS ANY KEY before the race: noted here, written by hud_glyph
+hud_title:
+    ld a, (order)
+    call car_ix
+    call hud_lap
+    ld c, a
+    ld a, (waiting)
+    or a
+    ld a, #HUD_PRESS
+    jr nz, _ht_lap
+    ld a, (finished)
+    or a
+    ld a, c
+    jr z, _ht_lap
+    ld a, #HUD_FINISH
+_ht_lap:
+    call hud_changed
+    ret z
+    ld hl, #hud_finish
+    cp #HUD_FINISH
+    jr z, _ht_start
+    ld hl, #hud_press
+    cp #HUD_PRESS
+    jr z, _ht_start
+    add a, #0x30                 ;; "0"
+    ld (hud_lap_digit), a
+    ld hl, #hud_lap_text
+_ht_start:
+    ld (hud_next), hl
+    ld a, #HUD_TITLE_X
+    ld (hud_next_x), a
+    ret
+
+;; Write one character of the title: a whole one does not fit in a frame.
+;; Out: Z when there was none left. Modified: AF,BC,DE,HL,IX,IY
+hud_glyph:
+    ld hl, (hud_next)
+    ld a, (hl)
+    or a
+    ret z
+    inc hl
+    ld (hud_next), hl
+    ld (hud_char), a
+    ld a, (hud_next_x)
+    ld c, a
+    add a, #HUD_CHAR_W
+    ld (hud_next_x), a
+    ld hl, #HUD_TITLE_Y
+    call fwk_video_get_ptr
+    push hl
+    ex de, hl
+    xor a                        ;; GRASS_BYTE
+    ld bc, #(HUD_TEXT_H * 256 + HUD_CHAR_W)
+    call cpct_drawSolidBox_asm
+    pop hl
+    ld iy, #hud_char
+    call fwk_text_draw
+    or #1                        ;; NZ
+    ret
+
+;; Out: A = lap of the car of IX to show, 1 to 9. Modified: F
+hud_lap:
+    ld a, CAR_LAP(ix)
+    or a
+    jr nz, _hl_max
+    inc a
+_hl_max:
+    cp #10
+    ret c
+    ld a, #9
+    ret
+
+;; In: A = new value of the current item. Out: Z when it is already drawn; it is noted
+;; otherwise. Modified: F,DE,HL
+hud_changed:
+    push af
+    ld a, (hud_item)
+    ld e, a
+    ld d, #0
+    ld hl, #hud_drawn
+    add hl, de
+    pop af
+    cp (hl)
+    ld (hl), a
+    ret
+
+;; In: HL = y, A = x inside the cell of the current item. Out: HL = screen address.
+;; Modified: AF,C,DE
+hud_ptr:
+    ld c, a
+    ld a, (hud_item)
+    add a, a                     ;; * HUD_CELL_W
+    ld e, a
+    add a, a
+    add a, a
+    add a, e
+    add a, c
+    add a, #HUD_X
+    ld c, a
+    jp fwk_video_get_ptr
 
 ;; Call HL with IX on every car. The routine may modify AF,BC,DE,HL,IY.
 cars_each:
@@ -251,13 +718,57 @@ _cw_done:
     ld CAR_PREV_Y(ix), a
     ret
 
-;; Asphalt box. In: L = x, H = y, B = height, C = width. Modified: AF,BC,DE,HL
+;; Asphalt box, with the finish line where it covers it.
+;; In: L = x, H = y, B = height, C = width. Modified: AF,BC,DE,HL
 wipe:
+    push hl
     push bc
     call car_ptr
     pop bc
+    push bc
     ld a, #ASPHALT_BYTE
-    jp cpct_drawSolidBox_asm
+    call cpct_drawSolidBox_asm
+    pop bc
+    pop hl
+    ld a, #LINE_X
+    sub l
+    ret c
+    cp c
+    ret nc                       ;; the box does not reach the column of the line
+    ld a, h
+    cp #LINE_Y
+    ret c                        ;; the U is above it
+;; Chequered line, 1 byte wide. In: H = y, B = height. Modified: AF,BC,DE,HL
+line_draw:
+    ld l, #LINE_X
+    push bc
+    push hl
+    call car_ptr
+    pop hl
+    pop bc
+    ex de, hl                    ;; HL = screen address, D = y
+_ld_row:
+    ld a, d
+    and #LINE_SQUARE
+    ld a, #LINE_BYTE_0
+    jr z, _ld_put
+    ld a, #LINE_BYTE_1
+_ld_put:
+    ld (hl), a
+    inc d
+    ld a, h                      ;; next screen line
+    add a, #8
+    ld h, a
+    jr nc, _ld_next
+    ld a, l
+    add a, #0x50
+    ld l, a
+    ld a, h
+    adc a, #0xC0
+    ld h, a
+_ld_next:
+    djnz _ld_row
+    ret
 
 ;; In: L = x, H = y. Out: DE = screen address. Modified: AF,C,HL
 car_ptr:
@@ -271,6 +782,13 @@ car_ptr:
 ;; Steer the car of IX along its lane and set its speed (lift and coast).
 ;; Modified: AF,BC,DE,HL,IY
 car_drive:
+    call stop_speed
+    or a
+    jr nz, _cd_drive
+    ld CAR_SPEED(ix), a          ;; parked
+    ld CAR_DIR(ix), #DIR_WEST
+    ret
+_cd_drive:
     ld a, CAR_WP(ix)
     ld hl, #wp_dir
     call table_get
@@ -380,7 +898,7 @@ _cd_dist:
     inc a
     cp #WP_COUNT
     jr c, _cd_store_wp
-    call new_form                ;; a lap starts
+    call new_form
     xor a
 _cd_store_wp:
     ld CAR_WP(ix), a
@@ -426,6 +944,12 @@ _cd_limit:
     jr c, _cd_target
     ld a, (hl)
 _cd_target:
+    ld c, a
+    call stop_speed
+    cp c
+    jr c, _cd_stop
+    ld a, c
+_cd_stop:
     cp CAR_SPEED(ix)
     jr z, _cd_pass
     jr c, _cd_lift
@@ -518,6 +1042,9 @@ _cd_right:
 ;; Change lane when a slower car sets the pace, the straight is long enough and a
 ;; lane next to it is clear; the right one first. Modified: AF,BC,DE,HL,IY
 overtake:
+    ld a, CAR_PLACE(ix)
+    or a
+    ret nz
     ld a, CAR_DIST(ix)
     cp #PASS_DIST
     ret c
@@ -565,9 +1092,26 @@ _ov_return:
     sub #LANE_STEP
     ret c
 ;; Move the car of IX to lane A, next to its own, if it is clear.
-;; Out: carry set when it is not. Modified: AF,BC,DE,HL,IY
+;; Out: carry set when it is not, or when the straight is too short there. Modified: AF,BC,DE,HL,IY
 lane_try:
     ld (try_lane), a
+    ;; The corner may be nearer in that lane
+    ld a, CAR_WP(ix)
+    ld hl, #lane_length
+    call table_get
+    ld e, a                      ;; E = how much longer the straight gets to the left
+    ld a, (try_lane)
+    cp CAR_LANE(ix)
+    ld a, e
+    jr nc, _lt_length
+    neg                          ;; to the right
+_lt_length:
+    bit 7, a
+    jr z, _lt_room
+    add a, CAR_DIST(ix)          ;; >= PASS_DIST: it does not go below 0
+    cp #PASS_DIST
+    ret c
+_lt_room:
     ld iy, #cars
     ld b, #CAR_COUNT
 _lt_car:
@@ -678,6 +1222,9 @@ traffic:
     ld b, #CAR_COUNT
 _tr_car:
     push bc
+    ld a, CAR_SPEED(iy)          ;; a parked car is out of the way: the next ones stop
+    or a                         ;; behind it
+    jr z, _tr_skip
     ;; Ahead when it drives to the next waypoint, or to the same one from nearer.
     ;; The car itself is neither.
     ld a, CAR_WP(ix)
@@ -754,9 +1301,35 @@ axis_distance:
     inc c
     ret
 
-;; Move the car of IX CAR_SPEED steps along CAR_DIR; CAR_SPEED must not be 0
-;; (MIN_SPEED >= 1). Modified: AF,BC,DE,HL
+;; Out: A = top speed of the car of IX to stop at its place beyond the line, 0 there,
+;; DIST_MAX while it races. Modified: F,DE
+stop_speed:
+    ld a, CAR_PLACE(ix)
+    or a
+    ld e, a
+    ld a, #DIST_MAX
+    ret z
+    ld a, e                      ;; STOP_STEP = 5
+    add a, a
+    add a, a
+    add a, e
+    add a, #STOP_X
+    ld e, a
+    ld a, CAR_X(ix)
+    sub e
+    jr c, _ss_there
+    ret z
+    add a, a                     ;; 2 steps more for each byte
+    ret
+_ss_there:
+    xor a
+    ret
+
+;; Move the car of IX CAR_SPEED steps along CAR_DIR. Modified: AF,BC,DE,HL
 car_move:
+    ld a, CAR_SPEED(ix)
+    or a
+    ret z
     ld hl, #vel_x
     call velocity
     ld l, CAR_X_FRAC(ix)

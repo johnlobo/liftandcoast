@@ -27,7 +27,7 @@
     {
       "_comment": "Rounded inner corners of the track (NW, NE, SW, SE), drawn by scripts/gen_corners.py.",
       "source": "src/corner_inner.png",
-      "width": 8,
+      "width": 10,
       "height": 24,
       "symbol": "game_corner_inner",
       "tiles": ["corner_inner_0", "corner_inner_1", "corner_inner_2", "corner_inner_3"]
@@ -35,8 +35,8 @@
     {
       "_comment": "Rounded outer corners of the track (NW, NE, SW, SE), drawn by scripts/gen_corners.py.",
       "source": "src/corner_outer.png",
-      "width": 12,
-      "height": 24,
+      "width": 10,
+      "height": 20,
       "symbol": "game_corner_outer",
       "tiles": ["corner_outer_0", "corner_outer_1", "corner_outer_2", "corner_outer_3"]
     },

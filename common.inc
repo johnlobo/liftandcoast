@@ -85,6 +85,9 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl cpct_drawSolidBox_asm, cpct_drawSprite_asm, game_car_sprites
 .globl game_corner_inner, game_corner_outer
 .globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y, track_rects, track_corners
+.globl waiting, cpct_isAnyKeyPressed_asm
+.globl order, finished, race_laps, result_time, hud_drawn
+.globl fwk_text_draw_small_digit
 .globl corner_speed, turn_dist, fwk_system_frame_count
 
 ;; Solid Mode 0 bytes of the pens in assets/palette.json.
@@ -92,7 +95,7 @@ GRASS_BYTE   = 0x00              ;; pen 0, black
 ASPHALT_BYTE = 0x0C              ;; pen 2, white
 
 ;; The track is a table of asphalt rectangles (track_rects in main.s). Straights
-;; have three lanes: 13 bytes the vertical ones, 44 lines the horizontal ones.
+;; have three lanes: 44 lines wide (11 bytes), a car short of four.
 .macro TRACK_RECT x, y, w, h     ;; bytes, lines; w <= 64 (cpct_drawSolidBox_asm)
     .db x, y, w, h
 .endm
@@ -100,10 +103,10 @@ TRACK_END = 0                    ;; a first byte of 0 ends the table
 
 ;; Rounded corners, drawn over the rectangles (track_corners in main.s). x, y is the
 ;; corner of the track, at the side of the tile told by the quadrant.
-CORNER_INNER_W = 4               ;; bytes; radius 24 lines, cut to this width
+CORNER_INNER_W = 5               ;; bytes
 CORNER_INNER_H = 24
-CORNER_OUTER_W = 6               ;; radius 24 lines
-CORNER_OUTER_H = 24
+CORNER_OUTER_W = 5
+CORNER_OUTER_H = 20
 NW = 0
 NE = 1
 SW = 2
@@ -147,14 +150,16 @@ CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not se
 CAR_TURN = 22                    ;; speed steps left of the arc of a corner
 CAR_LIFT = 23                    ;; lines it lifts before LIFT_DIST: 0 = the latest braker
 CAR_EXIT = 24                    ;; it accelerates in frames whose count and this is 0: 0 = the best
-CAR_SIZE = 25
+CAR_LAP = 25                     ;; 0 until it first crosses the line
+CAR_PLACE = 26                   ;; final place, 0 while it races
+CAR_SIZE = 27
 CAR_COUNT = 4
 CAR_SPRITE_SET = 576             ;; 16 sprites of CAR_W * CAR_H bytes
 
-.macro CAR x, y, dir, max, wp, team, lift, exit
-    .db 0, x, 0, y, dir, MIN_SPEED, max, wp, DIST_MAX, x, y, dir
+.macro CAR x, y, lane, max, team, lift, exit
+    .db 0, x, 0, y, DIR_WEST, MIN_SPEED, max, LINE_WP, DIST_MAX, x, y, DIR_WEST
     .dw game_car_sprites + CAR_SPRITE_SET * team
-    .db FOLLOW_DIST, max, LANE_RIGHT, 0, 0, 0, max, 0, 0, lift, exit
+    .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
 .endm
 
 WP_COUNT = 8
@@ -199,7 +204,7 @@ CROSS_FAR = 2                    ;; off the lane by this or more (bytes, or pair
                                  ;; it steers 45 degrees to it, else 22.5
 TURN_HOLD = 21                   ;; turn_dist in main.s depends on it
 TURN_STEPS = TURN_HOLD * 3
-;; Overtaking: at least this long to the corner, and no car within CLEAR_DIST
+;; Overtaking: at least this long to the corner in both lanes, and no car within CLEAR_DIST
 ;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
 PASS_DIST = 56
 LEAVE_DIST = 24                  ;; nor sooner than this after a corner: cars still come in
@@ -212,6 +217,55 @@ SLIP_TIME = 240
 RAND_SEED = 0x5A
 RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
 RAND_STEPS = 3
+
+;; The finish line crosses the bottom straight, driven to the west. Squares of 2 lines.
+LINE_WP = WP_COUNT - 1           ;; waypoint at the end of that straight
+LINE_X = 40
+GRID_STEP = CAR_W * 2            ;; a car and as much room
+GRID_X_1 = LINE_X + 1
+GRID_X_2 = GRID_X_1 + GRID_STEP
+GRID_X_3 = GRID_X_2 + GRID_STEP
+GRID_X_4 = GRID_X_3 + GRID_STEP
+LINE_Y = 154
+LINE_H = 44
+LINE_SQUARE = 2                  ;; bit of y that changes square
+LINE_BYTE_0 = 0xAA               ;; pens 15 0 (white, black)
+LINE_BYTE_1 = 0x55               ;; pens 0 15
+WAIT_RELEASE = 2
+WAIT_PRESS = 1
+
+RACE_LAPS = 9                    ;; at most 9: the HUD shows one digit
+STOP_X = 13                      ;; a finished car stops at STOP_X + STOP_STEP * place: each one
+STOP_STEP = 5                    ;; behind the one before it, so that they never meet
+RESULT_FRAMES = 250              ;; from the last car home to the next race
+RANK_MARGIN = 16                 ;; lines a car must lead by, for side by side cars not to flicker
+
+;; HUD, on the grass inside the track: a title, and one cell per place with its
+;; number, the colour of the car and its lap.
+HUD_ITEMS = CAR_COUNT + 1        ;; the cells and the title, drawn one per frame
+HUD_NONE = 0xFF
+HUD_PRESS = 0x7E                 ;; title item before a race
+HUD_FINISH = 0x7F                ;; title item when a car has finished
+HUD_X = 20
+HUD_CELL_Y = 139
+HUD_CELL_W = 10                  ;; hud_ptr depends on it, and hud_places (5 characters)
+HUD_SWATCH = 3                   ;; x inside the cell
+HUD_SWATCH_W = 3
+HUD_SWATCH_H = 9
+HUD_LAP_Y = 141
+HUD_DIGIT_W = 2
+HUD_DIGIT_H = 5
+HUD_TITLE_X = 27
+HUD_TITLE_Y = 126
+HUD_TITLE_W = 26                 ;; 13 characters: every title has as many
+HUD_CHAR_W = 2
+HUD_TEXT_H = 9
+TEAM_0 = 0x30                    ;; solid bytes of the pens of the bodies (scripts/gen_car.py)
+TEAM_1 = 0x33
+TEAM_2 = 0x0F
+TEAM_3 = 0x3C
+
+RANK_BIAS = 32                   ;; two lane steps of 16 lines, so as not to go below 0
 
 PALETTE_SIZE = 16
 DIST_MAX = 255                   ;; saturated distance in lines

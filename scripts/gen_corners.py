@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Draws assets/src/corner_*.png: the rounded corners of the track.
 
-Each tile is the square between a corner of the track and a quarter circle, with that
-corner at NW, NE, SW and SE in this order. Outer tiles put grass over the corner of the
+Each tile is the area between a corner of the track and a curve, with that corner at NW, NE, SW and SE in this order. Outer tiles put grass over the corner of the
 asphalt; inner ones put asphalt over the corner of the grass.
 
     python3 scripts/gen_corners.py && ../../bin/glasnost build
@@ -12,31 +11,36 @@ import json
 from gen_car import ASSETS, write_png
 
 GRASS, ASPHALT = 0, 2                 # pens
-RADIUS = 24                           # lines
-INNER_W, OUTER_W = 8, 12              # pixels; the inner tile is cut, as two of them share a
-                                      # strip of grass 8 bytes wide
+OUTER = 20                            # radius of the outer corner, in lines
+# Lines of asphalt over each pixel column of an inner corner, from the corner of the grass.
+# It is what the cars sweep, and it ends flat: two corners meet there.
+INNER = [24, 19, 14, 11, 8, 6, 4, 3, 2, 1]
+OUTER_SIZE, INNER_SIZE = (OUTER // 2, OUTER), (len(INNER), max(INNER))     # pixels, lines
 
 
-def tile(width, corner, ground, quadrant):
-    """A pixel is 2 lines wide: it belongs to the corner when its centre is off the circle."""
+def outer(px, py):
+    """A pixel is 2 lines wide: it is beyond the arc when its centre is off the circle."""
+    return (OUTER - 2 * px - 1) ** 2 + (OUTER - py - .5) ** 2 > OUTER ** 2
+
+
+def inner(px, py):
+    return py < INNER[px]
+
+
+def tile(size, inside, corner, ground, quadrant):
+    """inside(px, py): the pixel, counted from the corner, belongs to it."""
+    width, height = size
     east, south = quadrant & 1, quadrant >> 1
-    rows = []
-    for py in range(RADIUS):
-        row = []
-        for px in range(width):
-            x, y = 2 * px + 1, py + .5
-            dx = RADIUS - (2 * width - x if east else x)
-            dy = RADIUS - (RADIUS - y if south else y)
-            row.append(corner if dx * dx + dy * dy > RADIUS * RADIUS else ground)
-        rows.append(row)
-    return rows
+    return [[corner if inside(width - 1 - x if east else x, height - 1 - y if south else y) else ground
+             for x in range(width)] for y in range(height)]
 
 
 def main():
     values = json.loads((ASSETS / "palette.json").read_text())["values"]
-    for name, width, corner, ground in (("inner", INNER_W, ASPHALT, GRASS), ("outer", OUTER_W, GRASS, ASPHALT)):
-        tiles = [tile(width, corner, ground, q) for q in range(4)]
-        write_png(ASSETS / f"src/corner_{name}.png", [sum((t[y] for t in tiles), []) for y in range(RADIUS)], values)
+    for name, size, inside, corner, ground in (("inner", INNER_SIZE, inner, ASPHALT, GRASS),
+                                               ("outer", OUTER_SIZE, outer, GRASS, ASPHALT)):
+        tiles = [tile(size, inside, corner, ground, q) for q in range(4)]
+        write_png(ASSETS / f"src/corner_{name}.png", [sum((t[y] for t in tiles), []) for y in range(size[1])], values)
 
 
 if __name__ == "__main__":
