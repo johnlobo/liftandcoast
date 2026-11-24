@@ -6,6 +6,9 @@ levantan el pie antes de cada curva y adelantan por otro de los tres carriles gr
 El ritmo de cada coche varía en cada vuelta.
 Cada curva tiene su velocidad (`corner_speed` en `main.s`) y cada coche su carácter: frena tarde o sale mejor
 (los dos últimos campos de `CAR`).
+El combustible no alcanza para la carrera a fondo: cada vuelta el coche calcula si le llega y levanta antes
+(`fuel_plan`) o ataca. Quema `burn_rate` por frame con gas, nada al coastear o frenar; el rebufo no gasta más.
+La barra del HUD es el depósito; vacío, el coche va a `MIN_SPEED`.
 La carrera dura `RACE_LAPS` vueltas; el HUD muestra la vuelta, el orden y la vuelta de cada coche. Los coches
 esperan en la línea de meta hasta que se pulsa una tecla; al acabar, cada uno se para pasada la
 meta y, cuando han llegado todos, vuelven a ella.

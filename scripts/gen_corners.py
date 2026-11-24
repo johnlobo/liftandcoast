@@ -14,7 +14,7 @@ GRASS, ASPHALT = 0, 2                 # pens
 OUTER = 20                            # radius of the outer corner, in lines
 # Lines of asphalt over each pixel column of an inner corner, from the corner of the grass.
 # It is what the cars sweep, and it ends flat: two corners meet there.
-INNER = [24, 19, 14, 11, 8, 6, 4, 3, 2, 1]
+INNER = [26, 21, 16, 12, 9, 7, 5, 4, 2, 1]
 OUTER_SIZE, INNER_SIZE = (OUTER // 2, OUTER), (len(INNER), max(INNER))     # pixels, lines
 
 

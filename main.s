@@ -21,6 +21,7 @@ hud_next: .dw hud_none           ;; next character of the title
 hud_next_x: .db 0
 hud_char: .db 0                  ;; string of one character
 hud_none: .db 0
+hud_cell: .db 0                  ;; cell of the item being drawn
 hud_drawn:: .ds HUD_ITEMS        ;; what each one shows, HUD_NONE when nothing
 
 main_dir: .db 0                  ;; direction of the straight being driven
@@ -31,6 +32,7 @@ cross_s:  .db 0
 try_lane: .db 0                  ;; lane being considered for overtaking
 follows:  .db 0                  ;; 1 when some car ahead sets the pace
 gap_min:  .db 0                  ;; gap below which the car follows
+coasting: .db 0                  ;; 1 while the car of this turn is off the throttle
 limit:    .db 0                  ;; top speed for this frame: corner, car very close
 clear:    .db 0                  ;; gap another lane needs to be clear
 rand:     .db RAND_SEED
@@ -65,6 +67,9 @@ wp_dir:: .db 0, 4, 8, 4, 0, 4, 8, 12
 
 ;; Lines the straight of each waypoint is longer by in each lane to the left
 lane_length:: .db 14, 16, -14, -16, 14, 16, 14, 16
+
+;; Fuel burned in a frame at each speed, half its square: going slower saves
+burn_rate:: .db 0, 1, 2, 5, 8, 13, 18, 25, 32
 
 ;; Top speed through the corner of each waypoint: the U is slow, the outside fast
 corner_speed:: .db 4, 3, 2, 2, 3, 4, 5, 5
@@ -255,12 +260,85 @@ lap_start:
     or a
     jr nz, _ls_flag
     inc CAR_LAP(ix)
-    ret
+    ld a, CAR_LAP(ix)
+    dec a
+    ret z                        ;; the first lap begins: nothing used yet
+    jr fuel_plan
 _ls_flag:
     ld hl, #finished
     inc (hl)
     ld a, (hl)
     ld CAR_PLACE(ix), a
+    ret
+
+;; Once a lap: lift earlier if the fuel does not last the race at the pace of the last
+;; lap, and later if there is some to spare. Modified: AF,BC,DE,HL
+fuel_plan:
+    ld l, CAR_LAP_FUEL(ix)
+    ld h, CAR_LAP_FUEL+1(ix)
+    ld e, CAR_FUEL(ix)
+    ld d, CAR_FUEL+1(ix)
+    ld CAR_LAP_FUEL(ix), e
+    ld CAR_LAP_FUEL+1(ix), d
+    or a
+    sbc hl, de                   ;; HL = used in the lap
+    ex de, hl                    ;; DE = it, HL = left
+    ld a, (race_laps)
+    sub CAR_LAP(ix)
+    inc a
+    ld b, a                      ;; laps to go, 1 or more
+_fp_lap:
+    or a
+    sbc hl, de
+    jr c, _fp_save
+    djnz _fp_lap
+    ld a, h
+    cp #FUEL_SPARE
+    ret c                        ;; just enough
+    ld a, CAR_LIFT(ix)
+    sub #LIFT_STEP
+    jr nc, _fp_store
+    xor a
+    jr _fp_store
+_fp_save:
+    ld a, CAR_LIFT(ix)
+    add a, #LIFT_STEP
+    cp #LIFT_MAX
+    jr c, _fp_store
+    ld a, #LIFT_MAX
+_fp_store:
+    ld CAR_LIFT(ix), a
+    ret
+
+;; Burn the fuel of a frame at the speed of the car of IX, plus B units, down to 0. Nothing
+;; in practice nor after the flag. Modified: AF,DE,HL
+burn:
+    ld a, (race_laps)
+    cp #PRACTICE
+    ret z
+    ld a, CAR_PLACE(ix)
+    or a
+    ret nz
+    ld a, CAR_SLIP(ix)
+    or a
+    ld a, CAR_SPEED(ix)
+    jr z, _bu_rate
+    dec a                        ;; the slipstream gives its extra speed for free
+_bu_rate:
+    ld hl, #burn_rate
+    call table_get
+    add a, b
+    ld e, a
+    ld d, #0
+    ld l, CAR_FUEL(ix)
+    ld h, CAR_FUEL+1(ix)
+    or a
+    sbc hl, de
+    jr nc, _bu_store
+    ld hl, #0
+_bu_store:
+    ld CAR_FUEL(ix), l
+    ld CAR_FUEL+1(ix), h
     ret
 
 ;; Compare one pair of neighbours of the order in each frame and swap them when the one
@@ -440,7 +518,9 @@ hud_update:
 _hu_item:
     ld (hud_item), a
     cp #CAR_COUNT
-    jr z, hud_title
+    jp z, hud_title
+    jp nc, hud_bar
+    ld (hud_cell), a
     ld hl, #order
     call table_get
     ld c, a                      ;; C = number of the car in this place
@@ -478,6 +558,66 @@ _hu_item:
     call hud_lap
     pop hl
     jp fwk_text_draw_small_digit
+
+;; Fuel of the car in a place: a bar of HUD_BAR_W bytes, red when only one is left
+hud_bar:
+    sub #(CAR_COUNT + 1)
+    ld (hud_cell), a
+    ld hl, #order
+    call table_get
+    call car_ix
+    ld a, CAR_FUEL(ix)           ;; level, rounded up
+    add a, #0xFF                 ;; carry when the low byte is not 0
+    ld a, CAR_FUEL+1(ix)
+    adc a, #0
+    ld c, #0
+_hb_level:
+    or a
+    jr z, _hb_got
+    inc c
+    sub #FUEL_BAR
+    jr nc, _hb_level
+_hb_got:
+    ld a, c
+    cp #HUD_BAR_W
+    jr c, _hb_fits
+    ld a, #HUD_BAR_W
+_hb_fits:
+    ld c, a
+    call hud_changed
+    ret z
+    push bc
+    ld hl, #HUD_BAR_Y
+    ld a, #HUD_SWATCH
+    call hud_ptr
+    ex de, hl                    ;; DE = screen address
+    pop bc                       ;; C = level
+    ld a, c
+    or a
+    jr z, _hb_empty
+    push bc
+    push de
+    cp #2
+    ld a, #FUEL_BYTE
+    jr nc, _hb_colour
+    ld a, #FUEL_LOW_BYTE
+_hb_colour:
+    ld b, #HUD_BAR_H
+    call cpct_drawSolidBox_asm
+    pop de
+    pop bc
+_hb_empty:
+    ld a, #HUD_BAR_W
+    sub c
+    ret z
+    ld l, c
+    ld h, #0
+    add hl, de
+    ex de, hl
+    ld c, a
+    ld b, #HUD_BAR_H
+    ld a, #FUEL_EMPTY_BYTE
+    jp cpct_drawSolidBox_asm
 
 ;; LAP of the leader, FINISH from the chequered flag or PRESS ANY KEY before the race: noted here, written by hud_glyph
 hud_title:
@@ -565,11 +705,11 @@ hud_changed:
     ld (hl), a
     ret
 
-;; In: HL = y, A = x inside the cell of the current item. Out: HL = screen address.
+;; In: HL = y, A = x inside the cell hud_cell. Out: HL = screen address.
 ;; Modified: AF,C,DE
 hud_ptr:
     ld c, a
-    ld a, (hud_item)
+    ld a, (hud_cell)
     add a, a                     ;; * HUD_CELL_W
     ld e, a
     add a, a
@@ -915,8 +1055,14 @@ _cd_lift_zone:
     ld c, a
     ld a, CAR_TURN(ix)
     or a
+    ld a, #0
+    ld (coasting), a
     ld a, CAR_WP(ix)
     jr nz, _cd_turning
+    ld a, c
+    cp #LIFT_DIST
+    ld a, CAR_WP(ix)
+    jr c, _cd_corner             ;; it brakes
     ld a, #LIFT_DIST
     add a, CAR_LIFT(ix)
     ld b, a
@@ -924,8 +1070,25 @@ _cd_lift_zone:
     cp b
     ld a, #DIST_MAX
     jr nc, _cd_limit             ;; the corner ahead is still far
+    ;; Lift and coast: no throttle, and the speed falls slowly to COAST_FLOOR or that of
+    ;; the corner, whichever is lower; there it is held
     ld a, CAR_WP(ix)
-    jr _cd_corner
+    ld hl, #corner_speed
+    call table_get
+    cp #COAST_FLOOR
+    jr c, _cd_floor
+    ld a, #COAST_FLOOR
+_cd_floor:
+    cp CAR_SPEED(ix)
+    jr nc, _cd_limit
+    ld a, #1
+    ld (coasting), a
+    ld a, (fwk_system_frame_count)
+    and #COAST_MASK
+    ld a, CAR_SPEED(ix)
+    jr nz, _cd_limit
+    dec a
+    jr _cd_limit
 _cd_turning:
     dec a                        ;; in the arc only the corner it is in counts
     and #(WP_COUNT - 1)
@@ -951,15 +1114,24 @@ _cd_target:
     ld a, c
 _cd_stop:
     cp CAR_SPEED(ix)
-    jr z, _cd_pass
+    jr z, _cd_cruise
     jr c, _cd_lift
     ld a, CAR_TURN(ix)           ;; no acceleration in the arc
     or a
-    jr nz, _cd_pass
+    jr nz, _cd_cruise
     ld a, (fwk_system_frame_count)
     and CAR_EXIT(ix)
-    jr nz, _cd_pass
+    jr nz, _cd_cruise
     inc CAR_SPEED(ix)
+    ld b, #BURN_ACCEL
+    call burn
+    jr _cd_pass
+_cd_cruise:
+    ld a, (coasting)
+    or a
+    jr nz, _cd_pass              ;; off the throttle
+    ld b, #0
+    call burn
     jr _cd_pass
 _cd_lift:
     dec CAR_SPEED(ix)
@@ -1168,7 +1340,7 @@ _gap_far:
     ret
 
 ;; Out: A = CAR_TOP of the car of IX, updated. Counts its slipstream down.
-;; Modified: F
+;; Modified: F,B
 top_speed:
     ld a, CAR_MAX(ix)
     add a, CAR_FORM(ix)
@@ -1178,6 +1350,13 @@ top_speed:
     dec CAR_SLIP(ix)
     inc a
 _ts_min:
+    ld b, a
+    ld a, CAR_FUEL(ix)
+    or CAR_FUEL+1(ix)
+    ld a, b
+    jr nz, _ts_fuel
+    ld a, #MIN_SPEED             ;; the tank is empty
+_ts_fuel:
     cp #MIN_SPEED
     jr nc, _ts_store
     ld a, #MIN_SPEED
@@ -1271,11 +1450,18 @@ _tr_pace_ok:
     ld a, c
     cp #CLOSE_DIST
     jr nc, _tr_skip
-    ld a, (limit)
-    cp CAR_SPEED(iy)
-    jr c, _tr_skip
+    cp #NEAR_DIST
     ld a, CAR_SPEED(iy)
-    ld (limit), a
+    jr nc, _tr_limit
+    dec a                        ;; too near to turn behind it: open the gap
+    cp #MIN_SPEED
+    jr nc, _tr_limit
+    ld a, #MIN_SPEED
+_tr_limit:
+    ld hl, #limit
+    cp (hl)
+    jr nc, _tr_skip
+    ld (hl), a
 _tr_skip:
     ld de, #CAR_SIZE
     add iy, de

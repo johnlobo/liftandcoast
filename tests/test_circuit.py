@@ -38,6 +38,8 @@ class Car:
     def __init__(self, raw):
         for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "LIFT", "EXIT", "LAP", "PLACE"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
+        self.fuel = raw[CONST["CAR_FUEL"]] | raw[CONST["CAR_FUEL"] + 1] << 8
+        self.slip = raw[CONST["CAR_SLIP"]]
         self.fx = self.x * 256 + raw[CONST["CAR_X_FRAC"]]
         self.fy = self.y * 256 + raw[CONST["CAR_Y_FRAC"]]
 
@@ -52,7 +54,7 @@ def body_pixels(emu):
     shot = emu.capture()
     rgba = memoryview(base64.b64decode(shot["data_base64"])).cast("I")
     x0, y0 = 64 + 8 * CONST["HUD_X"], 35 + CONST["HUD_TITLE_Y"]
-    x1, y1 = x0 + 8 * CARS * CONST["HUD_CELL_W"], 35 + CONST["HUD_CELL_Y"] + CONST["HUD_TEXT_H"]
+    x1, y1 = x0 + 8 * CARS * CONST["HUD_CELL_W"], 35 + CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]
     counts = Counter()
     for y in range(shot["height"]):
         row = rgba[y * shot["width"]:(y + 1) * shot["width"]].tolist()
@@ -68,7 +70,7 @@ def mode0_pens(byte):
 
 # Rounded corners: vertex and side of the arc's centre (right, below).
 RADIUS = 20               # of the outer ones, in lines
-RIM = [24, 19, 14, 11, 8, 6, 4, 3, 2, 1]        # lines of asphalt over the columns of the inner ones
+RIM = [26, 21, 16, 12, 9, 7, 5, 4, 2, 1]        # lines of asphalt over the columns of the inner ones
 OUTER = [(2, 2, 1, 1), (35, 2, 0, 1), (24, 122, 1, 0), (56, 122, 0, 0), (45, 2, 1, 1), (78, 2, 0, 1),
          (78, 198, 0, 0), (2, 198, 1, 0)]
 INNER = [(13, 46, 1, 1), (24, 46, 0, 1), (35, 78, 1, 0), (45, 78, 0, 0), (56, 46, 1, 1), (67, 46, 0, 1),
@@ -181,6 +183,58 @@ class Circuit(unittest.TestCase):
                 emu.run(20)
                 cls.held.append(emu.read("waiting", 1)[0])
             emu.key(5, 0x80, False)
+            # A whole race with its fuel.
+            emu.restore(start)
+            cls.fuel_race, cls.bars = [], None
+            while len(cls.fuel_race) < 7000:
+                emu.run(1)
+                cls.fuel_race.append(cars())
+                if len(cls.fuel_race) == 2000:      # half way: the bars on the screen
+                    cls.bars = (cars(), list(emu.read("order", CARS)), screen())
+                if len(cls.fuel_race) > 3000 and emu.read("finished", 1)[0] == CARS:
+                    break
+            cls.burn = emu.read("burn_rate", 9)
+            # The same start lifting early or not.
+            cls.lifted = {}
+            for lift in (0, CONST["LIFT_MAX"]):
+                emu.restore(start)
+                poke(0, LIFT=lift)
+                run = []
+                for _ in range(380):
+                    emu.run(1)
+                    run.append(cars()[0])
+                cls.lifted[lift] = (run[0].fuel - run[-1].fuel) / sum(c.speed for c in run)
+            # Bars at every level.
+            emu.restore(start)
+            for c, fuel in enumerate((0, 10 * 256, 400, 92 * 256)):
+                poke(c, LAP=2 * (CARS - c))         # the order stays: a swap reaches the bars later
+                emu.write(address + c * SIZE + CONST["CAR_FUEL"], fuel & 255)
+                emu.write(address + c * SIZE + CONST["CAR_FUEL"] + 1, fuel >> 8)
+            emu.run(25)
+            emu.write(address + 2 * SIZE + CONST["CAR_FUEL"], 200)        # the last drops, for a few frames
+            emu.write(address + 2 * SIZE + CONST["CAR_FUEL"] + 1, 0)
+            emu.run(12)
+            cls.levels = (cars(), list(emu.read("order", CARS)), screen())
+            # An empty tank: one car crawls.
+            emu.restore(start)
+            poke(2, FUEL=0)
+            emu.write(address + 2 * SIZE + CONST["CAR_FUEL"] + 1, 0)
+            cls.empty = []
+            for _ in range(600):
+                emu.run(1)
+                cls.empty.append(cars())
+            # Decision of the lap: the fuel left, the laps to go and what the last one used.
+            cls.plans = []
+            for lap, fuel, used, lift in ((5, 9000, 2000, 8), (5, 12000, 2000, 8), (5, 10100, 2000, 8), (8, 4000, 2500, 40),
+                                          (5, 12000, 2000, 0), (9, 2500, 2400, 8)):
+                emu.restore(start)
+                poke(0, X=CONST["LINE_X"] + 1, Y=156, PREV_X=CONST["LINE_X"] + 1, PREV_Y=156, X_FRAC=0, WP=7, LANE=0, TURN=0,
+                     DIR=12, DRAWN_DIR=12, LAP=lap - 1, PLACE=0, SPEED=4, LIFT=lift)
+                for name, value in (("FUEL", fuel), ("LAP_FUEL", fuel + used)):
+                    emu.write(address + CONST["CAR_" + name], value & 255)
+                    emu.write(address + CONST["CAR_" + name] + 1, value >> 8)
+                emu.run(6)
+                cls.plans.append((lap, cars()[0].lap, cars()[0].lift))
             # Random base speeds: overlaps and asphalt exits, checked by one test.
             rng, cls.random_runs = random.Random(1), []
             grids = [[6, 2, 6, 2]] + [[rng.randint(2, 6) for _ in range(CARS)] for _ in range(4)]
@@ -442,11 +496,6 @@ class Circuit(unittest.TestCase):
             ups = [n for n, (a, b) in enumerate(zip(t, t[1:])) if b.speed > a.speed]
             self.assertGreater(len(ups), 20)
             self.assertEqual(len({n % (t[0].exit + 1) for n in ups}), 1, f"car {c}")
-            lifts = [a.dist for a, b in zip(t, t[1:]) if b.speed < a.speed and not b.turn and a.wp == b.wp
-                     and b.speed >= self.corner_speed[b.wp]
-                     and CONST["LIFT_DIST"] <= b.dist < CONST["LIFT_DIST"] + 8]
-            if t[0].exit == 0:
-                self.assertGreater(len(lifts), 20, f"car {c} never lifts early")
 
     def test_race_ends_in_order_and_starts_again(self):
         finish = {}                                 # frame and lap of each car at the flag
@@ -520,6 +569,79 @@ class Circuit(unittest.TestCase):
                     self.assertTrue(self.on_track(a.x, a.y), f"{tops} frame {n}")
                     for b in frame[:i]:
                         self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"{tops} frame {n}")
+
+    def test_fuel_burns_on_the_throttle_and_not_off_it(self):
+        saved = coast = 0
+        for c in range(CARS):
+            t = [f[c] for f in self.fuel_race]
+            for n, (a, b) in enumerate(zip(t, t[1:])):
+                used = a.fuel - b.fuel
+                if b.place and not a.place:         # the frame in which it crosses the line
+                    continue
+                if b.place:
+                    self.assertEqual(used, 0, f"car {c} frame {n}: burns after the flag")
+                    continue
+                rate = self.burn[b.speed - (b.slip > 0)]
+                if b.speed > a.speed:
+                    self.assertIn(used, {rate + CONST["BURN_ACCEL"], a.fuel}, f"car {c} frame {n}")
+                elif b.speed < a.speed:
+                    self.assertEqual(used, 0, f"car {c} frame {n}: burns when braking")
+                elif used:
+                    self.assertIn(used, {rate, a.fuel}, f"car {c} frame {n}")
+                elif b.fuel:
+                    coast += 1
+                    self.assertTrue(b.dist < CONST["LIFT_DIST"] + CONST["LIFT_MAX"] + 5, f"car {c} frame {n} coasts far")
+                    self.assertGreaterEqual(b.dist, CONST["LIFT_DIST"] - 5, f"car {c} frame {n} coasts in the brake zone")
+        self.assertGreater(coast, 500)
+
+    def test_lifting_early_saves_fuel(self):
+        # Fuel per speed step, the distance.
+        self.assertLess(self.lifted[CONST["LIFT_MAX"]], self.lifted[0] * .85)
+
+    def test_fuel_makes_the_cars_lift_earlier(self):
+        starts = [f.lift for f in self.fuel_race[0]]
+        self.assertTrue(any(max(f[c].lift for f in self.fuel_race) > starts[c] for c in range(CARS)))
+        finals = [f.fuel for f in self.fuel_race[-1]]
+        self.assertTrue(all(c.place for c in self.fuel_race[-1]))
+        self.assertLess(max(finals), CONST["FUEL_START"] // 2)
+        for f in self.fuel_race:
+            for c in f:
+                self.assertTrue(0 <= c.lift <= CONST["LIFT_MAX"] and c.fuel <= CONST["FUEL_START"])
+
+    def test_plan_of_the_lap(self):
+        step = CONST["LIFT_STEP"]
+        # Short, spare, just enough, already at the most, already at the least, last lap.
+        want = [8 + step, 8 - step, 8, 40, 0, 8]
+        self.assertEqual([(lap, done, lift) for lap, done, lift in self.plans],
+                         [(lap, lap, w) for (lap, _, _), w in zip(self.plans, want)])
+
+    def test_an_empty_tank_leaves_the_car_crawling(self):
+        for frame in self.empty[120:]:
+            self.assertLessEqual(frame[2].speed, CONST["MIN_SPEED"])
+        self.assertTrue(all(f[0].speed or f[0].place for f in self.empty))
+        self.assertEqual({f[2].fuel for f in self.empty}, {0})
+
+    def test_hud_shows_the_fuel(self):
+        for scene in (self.bars, self.levels):
+            self.check_bars(*scene)
+        self.assertEqual(self.levels[0][0].fuel, 0)
+        self.assertTrue(0 < self.levels[0][2].fuel < 256, "the last drops still show")
+
+    def check_bars(self, cars, order, screen):
+        for place, c in enumerate(order):
+            level = min(CONST["HUD_BAR_W"], -(-(-(-cars[c].fuel // 256)) // CONST["FUEL_BAR"]))
+            x = CONST["HUD_X"] + place * CONST["HUD_CELL_W"] + CONST["HUD_SWATCH"]
+            on = CONST["FUEL_BYTE"] if level > 1 else CONST["FUEL_LOW_BYTE"]
+            for y in range(CONST["HUD_BAR_Y"], CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]):
+                self.assertEqual(list(screen[y][x:x + CONST["HUD_BAR_W"]]),
+                                 [on] * level + [CONST["FUEL_EMPTY_BYTE"]] * (CONST["HUD_BAR_W"] - level), f"place {place}")
+
+    def test_fuel_race_is_safe(self):
+        for n, frame in enumerate(self.fuel_race):
+            for i, a in enumerate(frame):
+                self.assertTrue(self.on_track(a.x, a.y), f"frame {n} car {i}")
+                for b in frame[:i]:
+                    self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"frame {n}")
 
     def test_order_sorts_by_place_then_distance(self):
         self.assertEqual(self.sorted_orders, [[0, 1, 2, 3], [0, 1, 2, 3], [3, 1, 0, 2]])
@@ -647,7 +769,7 @@ class Circuit(unittest.TestCase):
     def check_screen(self, screen, cars):
         bad = []
         x0, y0 = CONST["HUD_X"], CONST["HUD_TITLE_Y"]
-        x1, y1 = x0 + CONST["HUD_CELL_W"] * CARS, CONST["HUD_CELL_Y"] + CONST["HUD_TEXT_H"]
+        x1, y1 = x0 + CONST["HUD_CELL_W"] * CARS, CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]
         for y, row in enumerate(screen):
             for x in range(80):
                 if x0 <= x < x1 and y0 <= y < y1:

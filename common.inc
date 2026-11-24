@@ -86,6 +86,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl game_corner_inner, game_corner_outer
 .globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y, track_rects, track_corners
 .globl waiting, cpct_isAnyKeyPressed_asm
+.globl burn_rate
 .globl order, finished, race_laps, result_time, hud_drawn
 .globl fwk_text_draw_small_digit
 .globl corner_speed, turn_dist, fwk_system_frame_count
@@ -104,7 +105,7 @@ TRACK_END = 0                    ;; a first byte of 0 ends the table
 ;; Rounded corners, drawn over the rectangles (track_corners in main.s). x, y is the
 ;; corner of the track, at the side of the tile told by the quadrant.
 CORNER_INNER_W = 5               ;; bytes
-CORNER_INNER_H = 24
+CORNER_INNER_H = 26
 CORNER_OUTER_W = 5
 CORNER_OUTER_H = 20
 NW = 0
@@ -148,11 +149,13 @@ CAR_SLIP = 19                    ;; frames of slipstream left
 CAR_TOP = 20                     ;; top speed now: CAR_MAX + CAR_FORM + slipstream
 CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not set yet
 CAR_TURN = 22                    ;; speed steps left of the arc of a corner
-CAR_LIFT = 23                    ;; lines it lifts before LIFT_DIST: 0 = the latest braker
+CAR_LIFT = 23                    ;; lines it coasts before braking at LIFT_DIST
 CAR_EXIT = 24                    ;; it accelerates in frames whose count and this is 0: 0 = the best
 CAR_LAP = 25                     ;; 0 until it first crosses the line
 CAR_PLACE = 26                   ;; final place, 0 while it races
-CAR_SIZE = 27
+CAR_FUEL = 27                    ;; 16 bits
+CAR_LAP_FUEL = 29                ;; CAR_FUEL when the lap began
+CAR_SIZE = 31
 CAR_COUNT = 4
 CAR_SPRITE_SET = 576             ;; 16 sprites of CAR_W * CAR_H bytes
 
@@ -160,6 +163,7 @@ CAR_SPRITE_SET = 576             ;; 16 sprites of CAR_W * CAR_H bytes
     .db 0, x, 0, y, DIR_WEST, MIN_SPEED, max, LINE_WP, DIST_MAX, x, y, DIR_WEST
     .dw game_car_sprites + CAR_SPRITE_SET * team
     .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
+    .dw FUEL_START, FUEL_START
 .endm
 
 WP_COUNT = 8
@@ -192,7 +196,9 @@ LIFT_DIST = 42
 ;; that a lift for a corner does not ripple back through the queue.
 FOLLOW_DIST = 40
 RELEASE_DIST = 56
-CLOSE_DIST = 28
+CLOSE_DIST = 32
+NEAR_DIST = 26                   ;; nearer than this it goes slower than the car ahead, as cars
+                                 ;; of a lane 24 lines apart just clear each other in a corner
 ;; A corner is an arc: 3 headings, TURN_HOLD speed steps each, without accelerating.
 ;; It advances TURN_HOLD / 2 * (0.92 + 0.71 + 0.38) = 21 lines along both straights, its
 ;; radius (1 step is half a line; the sum is of the cosines of 22.5, 45 and 67.5). Each corner has its top speed (corner_speed in main.s).
@@ -237,12 +243,24 @@ WAIT_PRESS = 1
 RACE_LAPS = 9                    ;; at most 9: the HUD shows one digit
 STOP_X = 13                      ;; a finished car stops at STOP_X + STOP_STEP * place: each one
 STOP_STEP = 5                    ;; behind the one before it, so that they never meet
+PRACTICE = 255                   ;; as race_laps: no end, and no fuel burned
+;; Fuel. On the throttle a car burns burn_rate of its speed every frame, and BURN_ACCEL more
+;; when it accelerates; nothing while it coasts or brakes. FUEL_START does not last the
+;; race flat out: the cars must lift before the corners (CAR_LIFT), see fuel_plan.
+FUEL_START = 23800
+FUEL_BAR = 16                    ;; FUEL_START / 256 / HUD_BAR_W, rounded up
+BURN_ACCEL = 4
+FUEL_SPARE = 3                   ;; * 256: more than this left over is to be spent
+LIFT_STEP = 8
+LIFT_MAX = 40                    ;; lines
+COAST_FLOOR = 3
+COAST_MASK = 7                   ;; off the throttle it loses a speed step every 8 frames
 RESULT_FRAMES = 250              ;; from the last car home to the next race
 RANK_MARGIN = 16                 ;; lines a car must lead by, for side by side cars not to flicker
 
 ;; HUD, on the grass inside the track: a title, and one cell per place with its
 ;; number, the colour of the car and its lap.
-HUD_ITEMS = CAR_COUNT + 1        ;; the cells and the title, drawn one per frame
+HUD_ITEMS = CAR_COUNT * 2 + 1    ;; the cells, the title and the fuel bars, one per frame
 HUD_NONE = 0xFF
 HUD_PRESS = 0x7E                 ;; title item before a race
 HUD_FINISH = 0x7F                ;; title item when a car has finished
@@ -255,6 +273,12 @@ HUD_SWATCH_H = 9
 HUD_LAP_Y = 141
 HUD_DIGIT_W = 2
 HUD_DIGIT_H = 5
+HUD_BAR_Y = 150
+HUD_BAR_W = 6
+HUD_BAR_H = 3
+FUEL_BYTE = 0x03                 ;; pen 8, green
+FUEL_LOW_BYTE = 0x30             ;; pen 4, red: one byte left or less
+FUEL_EMPTY_BYTE = 0x0C           ;; pen 2, grey
 HUD_TITLE_X = 27
 HUD_TITLE_Y = 126
 HUD_TITLE_W = 26                 ;; 13 characters: every title has as many
