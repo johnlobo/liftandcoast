@@ -1,13 +1,13 @@
 {
-  "hash": "9abe30f71b9bb959485282890fca7f4e0076aadf03382a73e247a87d3906e207",
+  "hash": "669b9bcd806d708244601c47ca3aab51d04df28da714c90e33409b893cc8daed",
   "outputs": {
     "generated/assets.inc": "095dbbd15e71dc2f137579e2ccc0d6c6765a45994341bd1e3ae1f0e78f93fb0c",
-    "generated/assets.s": "94283a78d09bcc6fd863a3755085802ae588c61abe5928f0583ff3aa2a644921"
+    "generated/assets.s": "3aab0fc58f9af99de16172606c6c66e8b0f3192c17c0b23913abe11fb7159fc2"
   },
   "sources": {
     "palette.json": "476458eba2f7d4c5c4aebb70e4dfb065edda790ccc5883fae1933141aaea524a",
     "src/car.png": "08e3657f91e9800d3d9425e3bd2bc0579ccf3a98f8df0ba4fc264cd8231810cd",
-    "src/corner_inner.png": "7f8702ce0a3a635a040b82064e1cc8b9c56b46e59ca5d88cf0d14120117b2005",
+    "src/corner_inner.png": "f911f332c74db277a9d9070853f6bf203ff86a7b975e5232cfc6134e97da8f60",
     "src/corner_outer.png": "ba27020303af3072f153e325ca08f845a493898fc0ad9d2fd1e2013e8b7ef184",
     "src/level.tmx": "da6f69a2a97a89e168fda1a41cd032afe7e6b8e0d36c94643f35d80ebcea123b",
     "src/ramp.png": "59af9de970e1b465a78a68d196319df7f08db03c3ce77aab98e96a54160aa8a9",

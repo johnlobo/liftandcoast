@@ -21,14 +21,14 @@ NORTH, EAST, SOUTH, WEST = 0, 4, 8, 12
 STEP = {NORTH: (0, -1), EAST: (1, 0), SOUTH: (0, 1), WEST: (-1, 0)}
 
 # name, (column, row) of the corners from the first one after the line, speed of each
-# corner, fuel of a race, laps
+# corner in steps (may have a fraction: n / 16), fuel of a race, laps
 CIRCUITS = [
     ("LA U", [(0, 2), (0, 0), (1, 0), (1, 1), (3, 1), (3, 0), (4, 0), (4, 2)],
-     [5, 4, 3, 2, 2, 3, 4, 5], 23800, 9),
+     [5, 4, 3, 2, 2, 3, 4, 5], 23200, 9),
     ("SERPIENTE", [(0, 2), (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (3, 0), (3, 1), (4, 1), (4, 2)],
-     [5, 4, 3, 2, 2, 3, 3, 2, 3, 4], 20500, 9),
+     [5, 4, 3, 2, 2, 3, 3, 2, 3, 4], 21200, 9),
     ("OVALO", [(0, 2), (0, 0), (4, 0), (4, 2)],
-     [5, 4, 5, 4], 23800, 9),
+     [5, 4, 5, 4], 23300, 9),
     ("ZIGZAG", [(1, 2), (1, 1), (0, 1), (0, 0), (2, 0), (2, 1), (3, 1), (3, 0), (4, 0), (4, 2)],
      [3, 2, 2, 4, 3, 2, 2, 3, 4, 5], 20500, 9),
     ("HORQUILLAS", [(0, 2), (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (4, 0), (4, 1), (3, 1), (3, 2)],
@@ -122,7 +122,7 @@ class Circuit:
                f"    .db {self.laps}, {-(-high // 24)}, {len(self.nodes)}, {self.line_x}"]
         for axis in (0, 1):
             out += [table(p[axis] for p in self.wp[lane]) for lane in range(3)]
-        out += [table(self.dirs), table(self.lengths), table(self.speeds)]
+        out += [table(self.dirs), table(self.lengths), table(round(16 * v) for v in self.speeds)]
         out += [f"circuit_{k}_boxes:"] + [f"    PANEL_BOX {x}, {y}, {w}, {h}, {b}" for x, y, w, h, b in self.boxes()]
         out += ["    .db PANEL_END", f"circuit_{k}_corners:"]
         out += [f"    CORNER_{kind} {x}, {y}, {q}" for kind, x, y, q in self.corners()]

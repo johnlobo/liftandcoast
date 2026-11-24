@@ -44,7 +44,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "LIFT", "EXIT", "LAP", "PLACE"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "LAP", "PLACE"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fuel = raw[CONST["CAR_FUEL"]] | raw[CONST["CAR_FUEL"] + 1] << 8
         self.slip = raw[CONST["CAR_SLIP"]]
@@ -77,7 +77,7 @@ def mode0_pens(byte):
 
 
 RADIUS = 12               # of the outer corners, in lines
-RIM = [14, 13, 9, 7, 4, 2, 1, 0]        # lines of asphalt over the columns of the inner ones
+RIM = [14, 13, 9, 7, 5, 3, 2, 1]        # lines of asphalt over the columns of the inner ones
 
 
 def ground(circuit):
@@ -186,6 +186,8 @@ class Circuit(unittest.TestCase):
             address = addresses["cars"]
             def poke(car, **fields):
                 for name, value in fields.items():
+                    if name in ("SPEED", "MAX"):
+                        value *= CONST["SPEED_STEP"]            # given in steps
                     emu.write(address + car * SIZE + CONST["CAR_" + name], value)
             # A whole race of 2 laps, its result and the start of the next one.
             emu.restore(start)
@@ -222,7 +224,7 @@ class Circuit(unittest.TestCase):
                     cls.bars = (cars(), list(emu.read("order", CARS)), screen())
                 if len(cls.fuel_race) > 3000 and emu.read("finished", 1)[0] == CARS:
                     break
-            cls.burn = emu.read("burn_rate", 9)
+            cls.burn = emu.read("burn_rate", 17)
             # The same start lifting early or not.
             cls.lifted = {}
             for lift in (0, CONST["LIFT_MAX"]):
@@ -232,7 +234,7 @@ class Circuit(unittest.TestCase):
                 for _ in range(380):
                     emu.run(1)
                     run.append(cars()[0])
-                cls.lifted[lift] = (run[0].fuel - run[-1].fuel) / sum(c.speed for c in run)
+                cls.lifted[lift] = (run[0].fuel - run[-1].fuel) / sum(c.steps for c in run)
             # Bars at every level.
             emu.restore(start)
             for c, fuel in enumerate((0, 10 * 256, 400, 92 * 256)):
@@ -244,6 +246,15 @@ class Circuit(unittest.TestCase):
             emu.write(address + 2 * SIZE + CONST["CAR_FUEL"] + 1, 0)
             emu.run(12)
             cls.levels = (cars(), list(emu.read("order", CARS)), screen())
+            # One car alone (the others are parked), lifting early.
+            emu.restore(start)
+            for c in (1, 2, 3):
+                poke(c, PLACE=c, SPEED=0)
+            poke(0, LIFT=CONST["LIFT_MAX"])
+            cls.alone = []
+            for _ in range(1500):
+                emu.run(1)
+                cls.alone.append(cars()[0])
             # An empty tank: one car crawls.
             emu.restore(start)
             poke(2, FUEL=0)
@@ -454,7 +465,7 @@ class Circuit(unittest.TestCase):
                     for b in frame[:i]:
                         self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"{tops} frame {n}")
                     self.assertFalse(a.turn and a.shift, f"{tops} frame {n} turns while changing lane")
-                    self.assertTrue(CONST["MIN_SPEED"] <= a.speed <= 8, f"{tops} frame {n}")
+                    self.assertTrue(CONST["MIN_SPEED"] <= a.speed <= 8 * CONST["SPEED_STEP"], f"{tops} frame {n}")
                     self.assertTrue(self.on_track(a.x, a.y), f"{tops} frame {n}: {a.x},{a.y}")
 
     def test_four_cars_on_the_top_straight_beat_the_beam(self):
@@ -482,7 +493,8 @@ class Circuit(unittest.TestCase):
                                     f"car {c} waypoint {a.wp} from {a.x},{a.y}")
 
     def test_corners_are_wide_arcs_at_corner_speed(self):
-        # The heading goes from one straight to the next over 15 lines along each.
+        # The heading goes from one straight to the next over 10 to 17 lines along each: 15, less the
+        # TURN_LAST steps it may save and the rounding to frames.
         arcs = wiggles = 0
         for c, t in self.each():
             for n in range(1, len(t) - 80):
@@ -492,7 +504,7 @@ class Circuit(unittest.TestCase):
                 done = next(k for k in range(n, n + 60) if t[k].dir == new)
                 end, start = t[done - 1], t[n - 1]
                 for side in (X_LINES * abs(end.fx - start.fx), abs(end.fy - start.fy)):
-                    self.assertTrue(14 <= side / 256 <= 18.5, f"car {c} frame {n}: {side / 256}")
+                    self.assertTrue(10 <= side / 256 <= 17, f"car {c} frame {n}: {side / 256}")
                 self.assertFalse(t[n].shift, f"car {c} frame {n} turns while changing lane")
                 after = [s for s in t[done:done + 12] if s.lane == t[done].lane and s.wp == t[done].wp]
                 arcs += 1
@@ -505,7 +517,7 @@ class Circuit(unittest.TestCase):
 
     def test_corners_are_fast_and_slow(self):
         self.assertGreaterEqual(len(set(self.corner_speed)), 3)
-        self.assertTrue(all(CONST["MIN_SPEED"] <= v <= 5 for v in self.corner_speed), self.corner_speed)
+        self.assertTrue(all(CONST["MIN_SPEED"] <= v <= 5 * CONST["SPEED_STEP"] for v in self.corner_speed), self.corner_speed)
         seen = {}                                   # fastest arc in each corner
         for c, t in self.each():
             for a, b in zip(t, t[1:]):
@@ -550,7 +562,7 @@ class Circuit(unittest.TestCase):
         self.assertEqual(self.race[full + 10][1], byplace)
         again = next(n for n in range(full, len(self.race)) if self.race[n][2] == 0)
         self.assertAlmostEqual(again - full, CONST["RESULT_FRAMES"], delta=2)
-        self.assertEqual(self.race[again][1], list(range(CARS)))
+        self.assertEqual(self.race[again][1], [1, 2, 3, 0])
         self.assertTrue(all(c.lap == 0 and c.place == 0 for c in self.race[again][0]))
 
     def test_race_waits_on_the_line_for_a_key(self):
@@ -559,10 +571,10 @@ class Circuit(unittest.TestCase):
         self.assertEqual(title, {CONST["HUD_PRESS"], CONST["HUD_NAME"]}, "the message and the name in turns")
         grid = [Car(before[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
         self.check_screen(screen, grid)             # the line and the cars are drawn
-        self.assertEqual([c.x for c in grid], [CONST["LINE_X"] + 1 + 2 * W * n for n in range(CARS)])
+        self.assertEqual([c.x for c in grid], [CONST["LINE_X"] + 1 + 2 * W * n for n in (3, 0, 1, 2)])
         # The first corner turns right: the right lane is its inside.
         self.assertEqual((self.wp_dir[0] - self.wp_dir[WAYPOINTS - 1]) % 16, 4)
-        self.assertEqual([c.lane for c in grid], [0, 2 * STRIDE] * 2)
+        self.assertEqual([c.lane for c in grid], [2 * STRIDE, 0, 2 * STRIDE, 0])
         for c in grid:
             self.assertEqual((c.wp, c.y), (WAYPOINTS - 1, self.wp[c.wp + c.lane][1]))
         x, y = CONST["HUD_TITLE_X"], CONST["HUD_TITLE_Y"]
@@ -612,22 +624,35 @@ class Circuit(unittest.TestCase):
                 if b.place:
                     self.assertEqual(used, 0, f"car {c} frame {n}: burns after the flag")
                     continue
-                rate = self.burn[b.speed - (b.slip > 0)]
+                rate = self.burn[(b.speed - CONST["SLIP_GAIN"] * (b.slip > 0)) >> 3]
                 if b.speed > a.speed:
                     self.assertIn(used, {rate + CONST["BURN_ACCEL"], a.fuel}, f"car {c} frame {n}")
                 elif b.speed < a.speed:
                     self.assertEqual(used, 0, f"car {c} frame {n}: burns when braking")
-                elif used:
-                    self.assertIn(used, {rate, a.fuel}, f"car {c} frame {n}")
-                elif b.fuel:
-                    coast += 1
-                    self.assertTrue(b.dist < CONST["LIFT_DIST"] + CONST["LIFT_MAX"] + 5, f"car {c} frame {n} coasts far")
-                    self.assertGreaterEqual(b.dist, CONST["LIFT_DIST"] - 5, f"car {c} frame {n} coasts in the brake zone")
+                    if a.speed - b.speed == CONST["COAST_STEP"]:
+                        # (traffic may take 2 sixteenths too, elsewhere)
+                        coast += CONST["LIFT_DIST"] <= b.dist < CONST["LIFT_DIST"] + CONST["LIFT_MAX"]
+                elif b.fuel:                        # at a steady speed it is on the throttle
+                    self.assertEqual(used, rate, f"car {c} frame {n}")
         self.assertGreater(coast, 300)
 
     def test_lifting_early_saves_fuel(self):
         # Fuel per speed step, the distance.
         self.assertLess(self.lifted[CONST["LIFT_MAX"]], self.lifted[0] * .85)
+
+    def test_coasting_has_its_zone(self):
+        # A car alone loses speed only to lift and brake.
+        zone = lift = 0
+        for a, b in zip(self.alone[200:], self.alone[201:]):
+            if not b.turn and a.wp == b.wp and b.speed < a.speed <= b.top:
+                zone += 1
+                self.assertLess(b.dist, CONST["LIFT_DIST"] + b.lift)
+                if b.dist >= CONST["LIFT_DIST"]:
+                    lift += 1
+                    self.assertLessEqual(a.speed - b.speed, CONST["COAST_STEP"], "it brakes in the coasting zone")
+                    self.assertGreaterEqual(b.speed, min(CONST["COAST_FLOOR"], self.corner_speed[b.wp]))
+        self.assertGreater(zone, 80)
+        self.assertGreater(lift, 40)
 
     def test_fuel_makes_the_cars_lift_earlier(self):
         starts = [f.lift for f in self.fuel_race[0]]
@@ -756,8 +781,14 @@ class Circuit(unittest.TestCase):
         for c, t in self.each():
             for a, b in zip(t, t[1:]):
                 vx, vy = self.velocity[b.dir]
-                self.assertEqual((b.fx - a.fx, b.fy - a.fy), (vx * b.speed, vy * b.speed), f"car {c}")
+                self.assertEqual((b.fx - a.fx, b.fy - a.fy), (vx * b.steps, vy * b.steps), f"car {c}")
                 self.assertTrue(CONST["MIN_SPEED"] <= b.speed <= max(a.speed, b.top))
+
+    def test_speed_has_fractions(self):
+        # The steps of a frame are whole, and their sum follows the speed in sixteenths.
+        for c, t in self.each():
+            steps = sum(s.steps for s in t)
+            self.assertAlmostEqual(steps, sum(s.speed for s in t) / CONST["SPEED_STEP"], delta=1.5, msg=f"car {c}")
 
     def test_cars_with_nobody_near_lift_only_for_corners(self):
         for k, (f, g) in enumerate(zip(self.trace, self.trace[1:])):
@@ -839,7 +870,7 @@ class OtherCircuit:
                 press(emu, 5, 0x7F, 6)
                 emu.write("race_laps", CONST["PRACTICE"])
                 for c, top in enumerate(tops):
-                    emu.write(address + c * SIZE + CONST["CAR_MAX"], top)
+                    emu.write(address + c * SIZE + CONST["CAR_MAX"], top * CONST["SPEED_STEP"])
                 run = []
                 for _ in range(1800):
                     emu.run(1)

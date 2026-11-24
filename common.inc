@@ -145,7 +145,7 @@ CAR_FOLLOW = 14                  ;; FOLLOW_DIST, or RELEASE_DIST while following
 CAR_PACE = 15                    ;; cruising speed: its top one, or that of the car ahead
 CAR_LANE = 16                    ;; LANE_RIGHT to LANE_LEFT
 CAR_SHIFT = 17                   ;; 1 while changing lane (it occupies both)
-CAR_FORM = 18                    ;; -1, 0 or 1 on top of CAR_MAX, drawn every lap
+CAR_FORM = 18                    ;; -FORM_STEP, 0 or FORM_STEP on top of CAR_MAX, drawn every lap
 CAR_SLIP = 19                    ;; frames of slipstream left
 CAR_TOP = 20                     ;; top speed now: CAR_MAX + CAR_FORM + slipstream
 CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not set yet
@@ -157,7 +157,9 @@ CAR_PLACE = 26                   ;; final place, 0 while it races
 CAR_FUEL = 27                    ;; 16 bits
 CAR_LAP_FUEL = 29                ;; CAR_FUEL when the lap began
 CAR_ALONG = 31                   ;; how far it is along its straight, see car_along
-CAR_SIZE = 32
+CAR_STEPS = 32                   ;; whole steps it moves in this frame
+CAR_RES = 33                     ;; and what is left for the next
+CAR_SIZE = 34
 CAR_COUNT = 4
 CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
 
@@ -166,7 +168,7 @@ CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
     .dw game_car_sprites + CAR_SPRITE_SET * team
     .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
     .dw 0, 0
-    .db DIST_MAX
+    .db DIST_MAX, 0, 0
 .endm
 
 WP_MAX = 16                      ;; waypoints a circuit can have
@@ -188,11 +190,12 @@ VEL_X_1    = 12
 VEL_Y_3    = 49                  ;; 67.5 degrees
 VEL_X_3    = 30
 
-;; Speeds are steps per frame (4 = 2 lines). Above 8 a car would move more than
+;; Speeds are sixteenths of a step per frame (4 steps = 2 lines). Above 8 a car would move more than
 ;; 1 byte, which car_draw does not erase. Distances are in lines (1 byte = 4): the
 ;; car lifts inside LIFT_DIST + CAR_LIFT of its corner, enough to brake from 8 to 2 before
 ;; it turns, inside the turn_dist of its speed.
-MIN_SPEED = 2
+SPEED_STEP = 16                  ;; speeds are in sixteenths of a step per frame
+MIN_SPEED = 32
 LIFT_DIST = 34
 ;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
 ;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
@@ -212,6 +215,7 @@ X_CENTRE = 2                     ;; lines
 X_FAR = 63                       ;; bytes; farther than this the distance saturates
 CROSS_FAR = 2                    ;; off the lane by this or more (bytes, or pairs of lines)
                                  ;; it steers 45 degrees to it, else 22.5
+TURN_LAST = 8                    ;; in the last steps of the arc, it ends on the lane
 TURN_HOLD = 15                   ;; turn_dist in main.s depends on it
 TURN_STEPS = TURN_HOLD * 3
 ;; Overtaking: at least this long to the corner in both lanes, and no car within CLEAR_DIST
@@ -220,9 +224,12 @@ PASS_DIST = 44
 LEAVE_DIST = 18                  ;; nor sooner than this after a corner: cars still come in
 CLEAR_DIST = 44
 RETURN_DIST = 50                ;; the same, to go back towards the right lane
-;; Nearer than SLIP_DIST behind another car in its lane a car gains 1 speed step,
+;; Nearer than SLIP_DIST behind another car in its lane a car gains SLIP_GAIN,
 ;; which lasts SLIP_TIME frames more.
 SLIP_DIST = 90
+SLIP_GAIN = 12
+PASS_GAIN = 3                    ;; a car changes lane for more than this
+FORM_STEP = 8
 SLIP_TIME = 240
 RAND_SEED = 0x5A
 RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
@@ -257,8 +264,8 @@ BURN_ACCEL = 4
 FUEL_SPARE = 3                   ;; * 256: more than this left over is to be spent
 LIFT_STEP = 8
 LIFT_MAX = 40                    ;; lines
-COAST_FLOOR = 3
-COAST_MASK = 7                   ;; off the throttle it loses a speed step every 8 frames
+COAST_FLOOR = 48
+COAST_STEP = 2                   ;; speed lost in a frame off the throttle
 RESULT_FRAMES = 250              ;; from the last car home to the next race
 RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side cars not to flicker
 

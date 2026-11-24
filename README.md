@@ -5,6 +5,8 @@ Cuatro coches autónomos corren en uno de cinco circuitos: giran en arco con 16 
 de cada curva y adelantan por otro de los tres carriles gracias al rebufo. El ritmo de cada coche varía en cada
 vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza.
 El empuje, el box y los neumáticos del panel aún no hacen nada.
+El coche rojo, el del jugador, sale último. Las velocidades van en dieciseisavos de paso (`SPEED_STEP`), para que una
+mejora pueda valer un 3 o un 6 %: forma y rebufo son `FORM_STEP` y `SLIP_GAIN`.
 
 Los circuitos son datos: la lista `CIRCUITS` de `scripts/gen_circuits.py` (esquinas sobre una rejilla de 5 x 3,
 velocidad de cada curva, combustible y vueltas) genera `circuits.s`. Para añadir uno, edita la lista y ejecuta el

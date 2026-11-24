@@ -13,7 +13,7 @@ circuits::
     .dw circuit_4
 
 circuit_0:
-    .dw circuit_0_boxes, circuit_0_corners, circuit_0_name, 23800
+    .dw circuit_0_boxes, circuit_0_corners, circuit_0_name, 23200
     .db 9, 4, 8, 40
     .db 8, 19, 19, 59, 59, 70, 70, 8, 0, 0, 0, 0, 0, 0, 0, 0
     .db 5, 22, 22, 56, 56, 73, 73, 5, 0, 0, 0, 0, 0, 0, 0, 0
@@ -23,7 +23,7 @@ circuit_0:
     .db 4, 4, 65, 65, 4, 4, 146, 146, 0, 0, 0, 0, 0, 0, 0, 0
     .db 0, 4, 8, 4, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0
     .db 10, 12, -10, -12, 10, 12, 10, 12, 0, 0, 0, 0, 0, 0, 0, 0
-    .db 4, 3, 2, 2, 3, 4, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0
+    .db 64, 48, 32, 32, 48, 64, 80, 80, 0, 0, 0, 0, 0, 0, 0, 0
 circuit_0_boxes:
     PANEL_BOX 2, 2, 8, 154, ASPHALT_BYTE
     PANEL_BOX 2, 2, 25, 32, ASPHALT_BYTE
@@ -65,7 +65,7 @@ circuit_0_corners:
 circuit_0_name: .asciz "     LA U    "
 
 circuit_1:
-    .dw circuit_1_boxes, circuit_1_corners, circuit_1_name, 20500
+    .dw circuit_1_boxes, circuit_1_corners, circuit_1_name, 21200
     .db 9, 4, 10, 40
     .db 8, 19, 19, 42, 42, 53, 53, 70, 70, 8, 0, 0, 0, 0, 0, 0
     .db 5, 22, 22, 39, 39, 56, 56, 73, 73, 5, 0, 0, 0, 0, 0, 0
@@ -75,7 +75,7 @@ circuit_1:
     .db 4, 4, 65, 65, 4, 4, 65, 65, 146, 146, 0, 0, 0, 0, 0, 0
     .db 0, 4, 8, 4, 0, 4, 8, 4, 8, 12, 0, 0, 0, 0, 0, 0
     .db 10, 12, -10, -12, 10, 12, -10, 12, 10, 12, 0, 0, 0, 0, 0, 0
-    .db 4, 3, 2, 2, 3, 3, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0
+    .db 64, 48, 32, 32, 48, 48, 32, 48, 64, 80, 0, 0, 0, 0, 0, 0
 circuit_1_boxes:
     PANEL_BOX 2, 2, 8, 154, ASPHALT_BYTE
     PANEL_BOX 2, 2, 25, 32, ASPHALT_BYTE
@@ -122,7 +122,7 @@ circuit_1_corners:
 circuit_1_name: .asciz "  SERPIENTE  "
 
 circuit_2:
-    .dw circuit_2_boxes, circuit_2_corners, circuit_2_name, 23800
+    .dw circuit_2_boxes, circuit_2_corners, circuit_2_name, 23300
     .db 9, 4, 4, 40
     .db 8, 70, 70, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .db 5, 73, 73, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -132,7 +132,7 @@ circuit_2:
     .db 4, 4, 146, 146, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .db 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .db 10, 12, 10, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    .db 4, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    .db 64, 80, 64, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 circuit_2_boxes:
     PANEL_BOX 2, 2, 8, 154, ASPHALT_BYTE
     PANEL_BOX 2, 2, 40, 32, ASPHALT_BYTE
@@ -172,7 +172,7 @@ circuit_3:
     .db 85, 85, 4, 4, 65, 65, 4, 4, 146, 146, 0, 0, 0, 0, 0, 0
     .db 0, 12, 0, 4, 8, 4, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0
     .db -10, 12, 10, 12, -10, -12, 10, 12, 10, 12, 0, 0, 0, 0, 0, 0
-    .db 2, 2, 4, 3, 2, 2, 3, 4, 5, 3, 0, 0, 0, 0, 0, 0
+    .db 32, 32, 64, 48, 32, 32, 48, 64, 80, 48, 0, 0, 0, 0, 0, 0
 circuit_3_boxes:
     PANEL_BOX 19, 63, 8, 93, ASPHALT_BYTE
     PANEL_BOX 2, 63, 25, 32, ASPHALT_BYTE
@@ -230,7 +230,7 @@ circuit_4:
     .db 4, 4, 65, 65, 4, 4, 85, 85, 146, 146, 0, 0, 0, 0, 0, 0
     .db 0, 4, 8, 4, 0, 4, 8, 12, 8, 12, 0, 0, 0, 0, 0, 0
     .db 10, 12, -10, -12, 10, 12, 10, -12, 10, 12, 0, 0, 0, 0, 0, 0
-    .db 4, 3, 2, 2, 4, 3, 2, 2, 4, 5, 0, 0, 0, 0, 0, 0
+    .db 64, 48, 32, 32, 64, 48, 32, 32, 64, 80, 0, 0, 0, 0, 0, 0
 circuit_4_boxes:
     PANEL_BOX 2, 2, 8, 154, ASPHALT_BYTE
     PANEL_BOX 2, 2, 25, 32, ASPHALT_BYTE

@@ -60,17 +60,18 @@ pace:     .db 0                  ;; cruising speed for this frame
 
 .area _CODE
 
-;; Starting grid, in order (x is counted from the line and the rest set by race_reset): two staggered columns, with the length of a car between each
+;; Starting grid of each car: the player, 0, is the last one (x is counted from the line and the rest set by race_reset): two staggered columns, with the length of a car between each
 ;; one and the next. The first has its nose on the line, on the inside of the first corner.
 ;; Cars of a column are 48 lines apart, more than FOLLOW_DIST.
 grid:
-    CAR 1, 126, LANE_RIGHT, 4, 0, 8, 0
-    CAR GRID_2, 146, LANE_LEFT, 4, 1, 0, 1
-    CAR GRID_3, 126, LANE_RIGHT, 4, 2, 8, 0
-    CAR GRID_4, 146, LANE_LEFT, 4, 3, 0, 1
+    CAR GRID_4, 146, LANE_LEFT, 64, 0, 8, 0
+    CAR 1, 126, LANE_RIGHT, 64, 1, 0, 1
+    CAR GRID_2, 146, LANE_LEFT, 64, 2, 8, 0
+    CAR GRID_3, 126, LANE_RIGHT, 64, 3, 0, 1
 
-;; Fuel burned in a frame at each speed, half its square: going slower saves
-burn_rate:: .db 0, 1, 2, 5, 8, 13, 18, 25, 32
+;; Fuel burned in a frame at each half step of speed, half the square of the speed: going
+;; slower saves
+burn_rate:: .db 0, 0, 1, 1, 2, 3, 5, 6, 8, 10, 13, 15, 18, 21, 25, 28, 32
 
 ;; Distance below which the arc begins, by speed: what the arc advances along the
 ;; straight, plus the mean delay, half the movement of a frame
@@ -256,11 +257,12 @@ _rr_car:
     ld a, #WAIT_RELEASE
     ld (waiting), a
     xor a
-    ld hl, #order                ;; the grid is in order of position
+    ld hl, #order                ;; the player is the last of the grid
     ld b, #CAR_COUNT
 _rr_order:
-    ld (hl), a
     inc a
+    and #(CAR_COUNT - 1)
+    ld (hl), a
     inc hl
     djnz _rr_order
     ret
@@ -367,8 +369,12 @@ burn:
     or a
     ld a, CAR_SPEED(ix)
     jr z, _bu_rate
-    dec a                        ;; the slipstream gives its extra speed for free
+    sub #SLIP_GAIN               ;; the slipstream gives its extra speed for free
 _bu_rate:
+    rrca
+    rrca
+    rrca
+    and #0x1F                    ;; half steps
     ld hl, #burn_rate
     call table_get
     add a, b
@@ -992,6 +998,8 @@ car_drive:
     or a
     jr nz, _cd_drive
     ld CAR_SPEED(ix), a          ;; parked
+    ld CAR_STEPS(ix), a
+    ld CAR_RES(ix), a
     ld CAR_DIR(ix), #DIR_WEST
     ret
 _cd_drive:
@@ -1094,6 +1102,12 @@ _cd_dist:
     ld CAR_DIST(ix), a
     ld c, a
     ld a, CAR_SPEED(ix)
+    add a, #(SPEED_STEP / 2)     ;; to the nearest step
+    rrca
+    rrca
+    rrca
+    rrca
+    and #0x0F
     ld hl, #turn_dist
     call table_get
     ld b, a
@@ -1149,15 +1163,16 @@ _cd_lift_zone:
     jr c, _cd_floor
     ld a, #COAST_FLOOR
 _cd_floor:
+    ld b, a
     cp CAR_SPEED(ix)
     jr nc, _cd_limit
     ld a, #1
     ld (coasting), a
-    ld a, (fwk_system_frame_count)
-    and #COAST_MASK
     ld a, CAR_SPEED(ix)
-    jr nz, _cd_limit
-    dec a
+    sub #COAST_STEP
+    cp b
+    jr nc, _cd_limit
+    ld a, b
     jr _cd_limit
 _cd_turning:
     or a                         ;; in the arc only the corner it is in counts
@@ -1189,13 +1204,20 @@ _cd_stop:
     cp CAR_SPEED(ix)
     jr z, _cd_cruise
     jr c, _cd_lift
+    ld c, a
     ld a, CAR_TURN(ix)           ;; no acceleration in the arc
     or a
     jr nz, _cd_cruise
     ld a, (fwk_system_frame_count)
     and CAR_EXIT(ix)
     jr nz, _cd_cruise
-    inc CAR_SPEED(ix)
+    ld a, CAR_SPEED(ix)
+    add a, #SPEED_STEP
+    cp c
+    jr c, _cd_faster
+    ld a, c
+_cd_faster:
+    ld CAR_SPEED(ix), a
     ld b, #BURN_ACCEL
     call burn
     jr _cd_pass
@@ -1207,8 +1229,29 @@ _cd_cruise:
     call burn
     jr _cd_pass
 _cd_lift:
-    dec CAR_SPEED(ix)
+    ld c, a
+    ld a, CAR_SPEED(ix)
+    sub #SPEED_STEP
+    jr c, _cd_slowest
+    cp c
+    jr nc, _cd_slower
+_cd_slowest:
+    ld a, c
+_cd_slower:
+    ld CAR_SPEED(ix), a
 _cd_pass:
+    ld a, CAR_SPEED(ix)          ;; whole steps of this frame; the rest is kept for the next
+    add a, CAR_RES(ix)
+    ld b, a
+    and #(SPEED_STEP - 1)
+    ld CAR_RES(ix), a
+    ld a, b
+    rrca
+    rrca
+    rrca
+    rrca
+    and #0x0F
+    ld CAR_STEPS(ix), a
     call overtake
 
     ;; In the arc of a corner: one heading every TURN_HOLD steps, towards the straight
@@ -1223,10 +1266,17 @@ _cd_arc:
     jr nc, _cd_arc
 _cd_arc_end:
     ld a, CAR_TURN(ix)
-    sub CAR_SPEED(ix)
+    sub CAR_STEPS(ix)
     jr c, _cd_arc_over
-    cp #2                        ;; less than a frame left: do not run a line wide for it
+    cp CAR_STEPS(ix)             ;; less than a frame left: do not run wide for it
+    jr c, _cd_arc_over
+    cp #TURN_LAST
     jr nc, _cd_arc_left
+    ld b, a                      ;; nor when it is already on its lane
+    ld a, (cross)
+    or a
+    ld a, b
+    jr nz, _cd_arc_left
 _cd_arc_over:
     xor a
 _cd_arc_left:
@@ -1341,6 +1391,7 @@ overtake:
     or a
     jr z, _ov_return
     ld a, (pace)
+    add a, #PASS_GAIN            ;; not for a trifle
     cp CAR_TOP(ix)
     ret nc                       ;; it is not slower
     ld a, #CLEAR_DIST
@@ -1452,7 +1503,7 @@ top_speed:
     dec CAR_SLIP(ix)
     jr z, _ts_min
     dec CAR_SLIP(ix)
-    inc a
+    add a, #SLIP_GAIN
 _ts_min:
     ld b, a
     ld a, CAR_FUEL(ix)
@@ -1487,10 +1538,10 @@ _nf_next:
     jr z, _nf_slow
     dec a
     ret nz
-    inc CAR_FORM(ix)
+    ld CAR_FORM(ix), #FORM_STEP
     ret
 _nf_slow:
-    dec CAR_FORM(ix)
+    ld CAR_FORM(ix), #-FORM_STEP
     ret
 
 ;; Lower pace, and limit when very close, to those of the cars ahead of IX.
@@ -1558,9 +1609,11 @@ _tr_pace_ok:
     cp #NEAR_DIST
     ld a, CAR_SPEED(iy)
     jr nc, _tr_limit
-    dec a                        ;; too near to turn behind it: open the gap
+    sub #SPEED_STEP              ;; too near to turn behind it: open the gap
+    jr c, _tr_slowest
     cp #MIN_SPEED
     jr nc, _tr_limit
+_tr_slowest:
     ld a, #MIN_SPEED
 _tr_limit:
     ld hl, #limit
@@ -1613,15 +1666,22 @@ stop_speed:
     sub e
     jr c, _ss_there
     ret z
-    add a, a                     ;; 2 steps more for each byte
+    cp #4
+    jr nc, _ss_far
+    rrca                         ;; * 32, 2 steps more for each byte
+    rrca
+    rrca
+    ret
+_ss_far:                         ;; 4 bytes or more: no limit yet
+    ld a, #DIST_MAX
     ret
 _ss_there:
     xor a
     ret
 
-;; Move the car of IX CAR_SPEED steps along CAR_DIR. Modified: AF,BC,DE,HL
+;; Move the car of IX CAR_STEPS steps along CAR_DIR. Modified: AF,BC,DE,HL
 car_move:
-    ld a, CAR_SPEED(ix)
+    ld a, CAR_STEPS(ix)
     or a
     ret z
     ld hl, #vel_x
@@ -1654,7 +1714,7 @@ velocity:
 
 ;; In: HL = position, BC = velocity. Out: HL moved. Modified: AF
 advance:
-    ld a, CAR_SPEED(ix)
+    ld a, CAR_STEPS(ix)
 _ad_step:
     add hl, bc
     dec a
