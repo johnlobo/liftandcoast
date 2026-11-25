@@ -240,7 +240,7 @@ circuit_3_corners:
 circuit_3_name: .asciz "    ZIGZAG   "
 
 circuit_4:
-    .dw circuit_4_boxes, circuit_4_corners, circuit_4_name, 24900
+    .dw circuit_4_boxes, circuit_4_corners, circuit_4_name, 25700
     .db 12, 5, 10, 31
     .db 14, 49, 22, 27, 33, 38
     .db 8, 19, 19, 42, 42, 70, 70, 53, 53, 8, 0, 0, 0, 0, 0, 0
