@@ -4,7 +4,7 @@ Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-bet
 Cuatro coches autónomos corren en uno de cinco circuitos: giran en arco con 16 direcciones, levantan el pie antes
 de cada curva y adelantan por otro de los tres carriles gracias al rebufo. El ritmo de cada coche varía en cada
 vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza (el instante cambia el azar).
-En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `main.s`):
+En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `tables.s`):
 más punta y más consumo, o levantar antes y gastar menos. Antes de salir, arriba y abajo eligen neumático
 (`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`). Se desgastan en las curvas, más con `PUSH`, y cada
 256 unidades restan un dieciseisavo a la velocidad de curva. Los rivales sortean el suyo. Con `A` (o el botón 2 del joystick) eliges la aerodinámica antes de salir: `S` más punta en
@@ -45,7 +45,26 @@ Los sprites del coche salen de `scripts/gen_car.py`, que escribe `assets/src/car
 (16 direcciones de 4x8 píxeles). Para cambiarlos: edita el script o el PNG y ejecuta
 `glasnost build`, que regenera `assets/generated/`. El script sobrescribe el PNG.
 
-Tu código está en `main.s` y `common.inc` (`circuits.s` es generado). Lo que escribe `glasnost`
+Tu código se reparte por funcionalidad (constantes, macros y `.globl` en `common.inc`;
+`circuits.s` es generado):
+
+| Fichero | Contenido |
+|---|---|
+| `main.s` | arranque, bucle principal, un frame de carrera, carga del circuito |
+| `data.s` | variables en RAM: coches, orden, estado de la carrera, circuito |
+| `tables.s` | tablas constantes: parrilla, combustible, arcos, empuje, neumáticos, aero, velocidades |
+| `keys.s` | menú previo (circuito, neumáticos, aero) y órdenes del jugador |
+| `race.s` | parrilla, reinicio, vueltas, meta, orden de los coches |
+| `strategy.s` | combustible, neumáticos y desgaste, aerodinámica |
+| `hud.s` | panel y HUD |
+| `draw.s` | pista, coches y línea de meta |
+| `car.s` | conducción: trayectoria, lift and coast, velocidad máxima, movimiento |
+| `pit.s` | calle de boxes y máquina de estados de la parada |
+| `traffic.s` | adelantamientos, cambios de carril, rebufo, ritmo de los de delante |
+
+Un fichero nuevo se añade a `game_sources` de `glasnost.manifest.json`. Lo que otro fichero
+necesite de él se declara con `::` en la etiqueta y `.globl` en `common.inc`. `jr` y `djnz` no
+cruzan ficheros: usa `jp` o `call`. Lo que escribe `glasnost`
 (`generated/`, y las claves `name`, `amsdos_name`, `profile`, `transparency` y
 `extended_memory` de `glasnost.manifest.json`) se regenera con `glasnost config`: no lo
 edites a mano. Para usar un sistema del framework añade su componente

@@ -33,7 +33,7 @@ GAME_DEBUG_CHECKS = 0
 
 ;; Actions the keyboard bindings produce. The first three are understood by the
 ;; framework input system (fwk_ecs_system_input); UP and DOWN are handled by
-;; the steering system in main.s.
+;; the steering system in car.s.
 GAME_INPUT_LEFT  = 0x01
 GAME_INPUT_RIGHT = 0x02
 GAME_INPUT_UP    = 0x08
@@ -230,7 +230,7 @@ NEAR_DIST = 19                   ;; nearer than this it goes slower than the car
                                  ;; of a lane 24 lines apart just clear each other in a corner
 ;; A corner is an arc: 3 headings, TURN_HOLD speed steps each, without accelerating.
 ;; It advances TURN_HOLD / 2 * (0.92 + 0.71 + 0.38) = 21 lines along both straights, its
-;; radius (1 step is half a line; the sum is of the cosines of 22.5, 45 and 67.5). Each corner has its top speed (corner_speed in main.s).
+;; radius (1 step is half a line; the sum is of the cosines of 22.5, 45 and 67.5). Each corner has its top speed (corner_speed in data.s).
 ;; The distance along x includes the fraction and aims at the centre of the byte, so
 ;; that rounding x down leaves the car in the byte of its lane.
 X_CENTRE = 2                     ;; lines
@@ -238,7 +238,7 @@ X_FAR = 63                       ;; bytes; farther than this the distance satura
 CROSS_FAR = 2                    ;; off the lane by this or more (bytes, or pairs of lines)
                                  ;; it steers 45 degrees to it, else 22.5
 TURN_LAST = 8                    ;; in the last steps of the arc, it ends on the lane
-TURN_HOLD = 15                   ;; turn_dist in main.s depends on it
+TURN_HOLD = 15                   ;; turn_dist in tables.s depends on it
 TURN_STEPS = TURN_HOLD * 3
 ;; Overtaking: at least this long to the corner in both lanes, and no car within CLEAR_DIST
 ;; (|dx|*4+|dy|, of which some 15 are the width of the lane) in the other lane.
@@ -410,3 +410,22 @@ DIR_HORIZONTAL = 4               ;; bit of E (4) and W (12), clear in N and S
 DIR_MASK = 15                    ;; 16 headings, clockwise from N
 DIR_LEFT_FROM = 9                ;; from 9 sixteenths clockwise, turning left is shorter
 DIR_WEST = 12                    ;; N and W decrease a coordinate, E and S increase it
+
+;; Symbols shared between the game files, by the file that defines them.
+.globl along, along_s, circuit, circuit_boxes, circuit_corners, circuit_laps   ;; data.s
+.globl circuit_name, clear, coasting, cross, cross_s, follows
+.globl fuel_bar, gap_min, hud_cell, hud_char, hud_item, hud_lap_digits
+.globl hud_lap_text, hud_laps, hud_next, hud_next_x, limit, main_dir
+.globl pace, push_held, rank_pos, try_lane
+.globl box_bytes, box_texts, diag_dir, grid, hud_finish, hud_places   ;; tables.s
+.globl hud_press, push_names, team_bytes, tyre_letters
+.globl circuit_load   ;; main.s
+.globl push_key, push_set, start_key   ;; keys.s
+.globl car_flag, car_ix, car_line, line_straight, race_end, race_reset   ;; race.s
+.globl rank_update
+.globl aero_set, burn, corner_limit, fuel_plan, tyre_set, tyre_wear   ;; strategy.s
+.globl boxes_draw, circuit_clear, hud_init, hud_update, panel_draw, two_digits   ;; hud.s
+.globl car_draw, cars_each, line_draw, track_draw, wipe   ;; draw.s
+.globl axis_distance, car_drive, car_move, rand_next, table_get   ;; car.s
+.globl in_pit, pit_drive, pit_enter, pit_plan   ;; pit.s
+.globl car_along, overtake, traffic   ;; traffic.s

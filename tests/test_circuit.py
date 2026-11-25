@@ -976,12 +976,12 @@ class OtherCircuit:
 
 
 class Geometry(unittest.TestCase):
-    """The numbers main.s and common.inc repeat from the generator."""
+    """The numbers tables.s and common.inc repeat from the generator."""
     def test_bottom_straight(self):
         bottom = gen_circuits.ROWS[-1]
         self.assertEqual((CONST["LINE_Y"], CONST["LINE_H"]), (bottom, gen_circuits.HEIGHT))
         self.assertEqual(CONST["PIT_LINE_Y"], bottom - 16)
-        grid = re.findall(r"^    CAR [^,]+, (\d+), (LANE_\w+),", (PROJECT / "main.s").read_text(), re.M)
+        grid = re.findall(r"^    CAR [^,]+, (\d+), (LANE_\w+),", (PROJECT / "tables.s").read_text(), re.M)
         lanes = {"LANE_RIGHT": 0, "LANE_LEFT": 2}
         self.assertEqual([int(y) for y, _ in grid],
                          [gen_circuits.lane_coordinate(gen_circuits.WEST, (0, len(gen_circuits.ROWS) - 1), lanes[n])
