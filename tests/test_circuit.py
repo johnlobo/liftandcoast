@@ -1640,8 +1640,9 @@ class Aero(unittest.TestCase):
             def cars():
                 raw = emu.read("cars", CARS * SIZE)
                 return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
-            def letter():
-                return tuple(bytes(emu.read(0xC000 + (k & 7) * 0x800 + (k >> 3) * 80 + 78, 2)) for k in range(174, 183))
+            def letter(x=CONST["HUD_AERO_X"], y=CONST["HUD_AERO_Y"]):
+                return tuple(bytes(emu.read(0xC000 + (k & 7) * 0x800 + (k >> 3) * 80 + x, 2))
+                             for k in range(y, y + CONST["HUD_TEXT_H"]))
             table = emu.read("aero_table", 6)
             cls.table = [(signed(table[2 * k]), signed(table[2 * k + 1])) for k in range(3)]
             cls.grip = [signed(b) for b in emu.read("tyre_grip", 3)]
@@ -1654,6 +1655,11 @@ class Aero(unittest.TestCase):
                 car = cars()[0]
                 cls.menu.append((emu.read("aero_choice", 1)[0], car, emu.read("waiting", 1)[0], letter()))
             cls.start = emu.save()
+            cls.tyres = {}                          # the letters of the tyres, to compare
+            for _ in range(3):
+                press(emu, 0, 0xFE)
+                emu.run(40)
+                cls.tyres[emu.read("tyre_choice", 1)[0]] = letter(CONST["HUD_TYRE_X"], CONST["HUD_TYRE_Y"])
             cls.runs, cls.rivals = {}, set()
             for aero in range(3):
                 emu.restore(cls.start)
@@ -1687,6 +1693,11 @@ class Aero(unittest.TestCase):
         self.assertEqual(len(set(letters.values())), 3)
         for choice, _, _, letter in self.menu:
             self.assertEqual(letter, letters[choice], "leftovers of another letter")
+        # S M C: the first two are those of the soft and medium tyres, C is no tyre's
+        self.assertEqual(len(self.tyres), 3)
+        self.assertEqual(letters[CONST["AERO_S"]], self.tyres[CONST["TYRE_S"]])
+        self.assertEqual(letters[CONST["AERO_M"]], self.tyres[CONST["TYRE_M"]])
+        self.assertNotIn(letters[CONST["AERO_C"]], self.tyres.values())
 
     def test_the_straights_and_the_corners_pull_opposite_ways(self):
         self.assertGreater(self.table[0][0], 0)
