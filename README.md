@@ -3,7 +3,9 @@
 Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
 Cuatro coches autónomos corren en uno de cinco circuitos: giran en arco con 16 direcciones, levantan el pie antes
 de cada curva y adelantan por otro de los tres carriles gracias al rebufo. El ritmo de cada coche varía en cada
-vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza (el instante cambia el azar).
+vuelta. El juego empieza en la pantalla de estrategia (`menu.s`): arriba y abajo mueven el cursor, izquierda y derecha cambian
+circuito, neumático y aero, y enseña lo que llevan los rivales; espacio o disparo lleva a la parrilla. En la parrilla siguen
+valiendo los atajos: izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza (el instante cambia el azar).
 En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `tables.s`):
 más punta y más consumo, o levantar antes y gastar menos. Antes de salir, arriba y abajo eligen neumático
 (`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`). Se desgastan en las curvas, más con `PUSH`, y cada
@@ -26,7 +28,9 @@ El combustible no alcanza para la carrera a fondo: cada vuelta el coche calcula 
 La barra del HUD es el depósito; vacío, el coche va a `MIN_SPEED`.
 La carrera dura las vueltas del circuito; el HUD muestra la vuelta, el orden y la vuelta de cada coche. Los coches
 esperan en la línea de meta hasta que se pulsa una tecla; al acabar, cada uno se para pasada la
-meta y, cuando han llegado todos, vuelven a ella.
+meta. Cuando han llegado todos sale el resultado: puesto, tiempo o diferencia (`NO PIT` quien no paró, detrás de
+todos), neumáticos, vuelta de la parada, mejor vuelta (`!` la más rápida) y de tu coche aero, combustible sobrante y
+tiempo en boxes. Se queda hasta que pulsas una tecla y vuelve a la pantalla de estrategia (`result.s`).
 
 ```sh
 glasnost build      # compila a build/ (LIFTANDC.BIN, .CDT y .DSK)
@@ -57,6 +61,8 @@ Tu código se reparte por funcionalidad (constantes, macros y `.globl` en `commo
 | `race.s` | parrilla, reinicio, vueltas, meta, orden de los coches |
 | `strategy.s` | combustible, neumáticos y desgaste, aerodinámica |
 | `hud.s` | panel y HUD |
+| `result.s` | lo que se anota de cada coche y la pantalla de resultado |
+| `menu.s` | pantalla de estrategia y sorteo de los rivales |
 | `draw.s` | pista, coches y línea de meta |
 | `car.s` | conducción: trayectoria, lift and coast, velocidad máxima, movimiento |
 | `pit.s` | calle de boxes y máquina de estados de la parada |

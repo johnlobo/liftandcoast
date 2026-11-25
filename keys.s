@@ -38,6 +38,7 @@ start_key::
     ld hl, #JOY_FIRE2
     call key_either
     jr nz, _sk_aero
+    call result_start
     xor a
     ld (waiting), a
     ld a, (fwk_system_frame_count)       ;; when the key is pressed changes the race
@@ -180,7 +181,7 @@ push_set::
     ret
 
 ;; In: DE, HL = keys. Out: NZ when one of them is pressed. Modified: AF,BC,DE,HL
-key_either:
+key_either::
     push de
     call cpct_isKeyPressed_asm
     pop hl

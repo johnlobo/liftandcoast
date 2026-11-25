@@ -39,43 +39,28 @@ _rr_car:
     ld CAR_LAP_FUEL(ix), l
     ld CAR_LAP_FUEL+1(ix), h
     push de
-    ld a, CAR_AUTO(ix)           ;; the rivals draw their tyres
-    or a
-    ld a, (tyre_choice)
-    jr z, _rr_tyre
-    call rand_next
-    and #3
-    cp #TYRES
-    jr c, _rr_tyre
-    ld a, #TYRE_M
-_rr_tyre:
-    call tyre_set
-    ld CAR_NEXT(ix), #TYRE_H
     ld a, CAR_AUTO(ix)
     or a
-    jr z, _rr_planned
-    call rand_next               ;; lap of its stop: later on harder tyres
-    and #3
-    add a, CAR_TYRE(ix)
-    add a, #PIT_FIRST
+    jr z, _rr_player
+    call rival_ptr               ;; what it drew for the strategy screen: PICK_*
+    ld a, (hl)
+    push hl
+    call tyre_set
+    pop hl
+    inc hl
+    ld a, (hl)
     ld CAR_PIT_LAP(ix), a
-    call rand_next
-    and #3
-    cp #TYRES
-    jr c, _rr_next
-    ld a, #TYRE_M
-_rr_next:
+    inc hl
+    ld a, (hl)
     ld CAR_NEXT(ix), a
-_rr_planned:
-    ld a, CAR_AUTO(ix)           ;; aerodynamics: that of the player, or drawn
-    or a
+    inc hl
+    ld a, (hl)
+    jr _rr_aero
+_rr_player:
+    ld a, (tyre_choice)
+    call tyre_set
+    ld CAR_NEXT(ix), #TYRE_H
     ld a, (aero_choice)
-    jr z, _rr_aero
-    call rand_next
-    and #3
-    cp #AEROS
-    jr c, _rr_aero
-    ld a, #AERO_M
 _rr_aero:
     call aero_set
     pop de
@@ -100,8 +85,8 @@ _rr_order:
     djnz _rr_order
     ret
 
-;; Start another race RESULT_FRAMES after the last car finishes.
-;; Modified: AF,BC,DE,HL,IX
+;; Show the result RESULT_FRAMES after the last car finishes.
+;; Modified: AF,BC,DE,HL,IX,IY
 race_end::
     ld a, (finished)
     cp #CAR_COUNT
@@ -115,16 +100,7 @@ race_end::
 _re_count:
     dec (hl)
     ret nz
-    ld hl, #car_wipe
-    call cars_each
-    jp race_reset
-
-;; Wipe the drawing of the car of IX. Modified: AF,BC,DE,HL
-car_wipe:
-    ld l, CAR_PREV_X(ix)
-    ld h, CAR_PREV_Y(ix)
-    ld bc, #(CAR_H * 256 + CAR_W)
-    jp wipe
+    jp result_show
 
 ;; The car of IX crosses the line: a lap more, or the end of its race when the laps
 ;; are done or another car has finished. Modified: AF,HL
@@ -132,6 +108,7 @@ lap_start:
     ld a, CAR_PLACE(ix)
     or a
     ret nz
+    call result_lap
     ld a, (race_laps)
     cp CAR_LAP(ix)
     jr z, car_flag
@@ -145,6 +122,7 @@ lap_start:
     call pit_plan
     jp fuel_plan
 car_flag::
+    call result_flag
     ld hl, #finished
     inc (hl)
     ld a, (hl)
@@ -252,7 +230,7 @@ line_straight::
 
 ;; Out: A = place of the car of IX at the end, 0 while it races: those that did not stop go
 ;; behind the rest. Modified: F
-final_place:
+final_place::
     ld a, CAR_PLACE(ix)
     or a
     ret z

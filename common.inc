@@ -322,7 +322,66 @@ LIFT_STEP = 8
 LIFT_MAX = 40                    ;; lines
 COAST_FLOOR = 48
 COAST_STEP = 2                   ;; speed lost in a frame off the throttle
-RESULT_FRAMES = 250              ;; from the last car home to the next race
+RESULT_FRAMES = 150              ;; from the last car home to the result
+WAIT_RESULT = 3                  ;; as waiting: the result is on screen, for a key
+WAIT_RESULT_RELEASE = 4          ;; and until the keys are released
+RES_BEGAN = 0                    ;; record of a car for the result: race_clock when its lap began,
+RES_BEST = 2                     ;; its fastest lap (0xFFFF none), race_clock at the flag,
+RES_TIME = 4                     ;; frames in the pit, tyres at the start and lap it went in
+RES_PITTIME = 6
+RES_TYRE = 8
+RES_STOPLAP = 9
+RES_SIZE = 10                    ;; result_ptr depends on it
+RES_CIRCUIT_Y = 22               ;; layout of the result, in lines and bytes
+RES_HEAD_Y = 44
+RES_RULE_Y = 56
+RES_ROWS_Y = 64
+RES_ROW_H = 16                   ;; result_row depends on it
+RES_BAND_H = 15
+RES_END_Y = 126
+RES_GRID_Y = 148
+RES_FUEL_Y = 160
+RES_PIT_Y = 172
+RES_SWATCH_X = 8
+RES_NAME_X = 12
+RES_GAP_X = 26
+RES_TYRE_X = 44
+RES_PIT_X = 56
+RES_BEST_X = 66
+RES_FINISH_X = 34
+RES_GAINED_X = 58
+RES_AERO_X = 12
+RES_BAR_X = 40
+RES_PITTIME_X = 20
+TEXT_BYTE = 0xFF                 ;; solid byte of the pen of the font
+LEFT_PIXEL = 0xAA                ;; and of only one of its two pixels
+WAIT_STRATEGY = 5                ;; as waiting: the strategy screen, for a key
+WAIT_STRATEGY_RELEASE = 6        ;; and until the keys are released
+KEY_SPACE = 0x8005               ;; Key_Space and Joy0_Fire1 of CPCtelera
+JOY_FIRE1 = 0x1009
+PICK_AERO = 3                    ;; picks of a rival: tyres, lap of the stop, next tyres, aero
+PICK_SIZE = 4                    ;; rival_ptr depends on it
+MENU_ROWS = 3                    ;; circuit, tyres, aero
+MENU_ROW_Y = 22                  ;; layout of the strategy screen, in lines and bytes
+MENU_ROW_H = 26                  ;; menu_draw_row depends on it
+MENU_BAND_H = 24
+MENU_LINE2 = 11
+MENU_BAR_H = 7
+MENU_NAME_X = 4
+MENU_VALUE_X = 22
+MENU_LAPS_X = 56
+MENU_BAR1_X = 36
+MENU_LABEL2_X = 50
+MENU_BAR2_X = 64
+MENU_RULE_Y = 111
+MENU_HEAD_Y = 115
+MENU_RIVAL_Y = 126               ;; one every 10 lines, menu_rivals depends on it
+MENU_RTYRE_X = 36
+MENU_RAERO_X = 54
+WEAR_SCALE = 8                   ;; bars: life = WEAR_SCALE - tyre_rate
+SPEED_SCALE = 7                  ;; and SCALE + what aero_table adds
+CORNER_SCALE = 5
+RIGHT_PIXEL = 0x55
 RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side cars not to flicker
 
 ;; HUD, on the grass inside the track: a title, and one cell per place with its
@@ -429,3 +488,11 @@ DIR_WEST = 12                    ;; N and W decrease a coordinate, E and S incre
 .globl axis_distance, car_drive, car_move, rand_next, table_get   ;; car.s
 .globl in_pit, pit_drive, pit_enter, pit_plan   ;; pit.s
 .globl car_along, overtake, traffic   ;; traffic.s
+.globl race_clock, results, res_by_place, result_start, result_tick, result_lap   ;; result.s
+.globl result_flag, result_key, result_show
+.globl screen_start   ;; main.s
+.globl fuel_level   ;; hud.s
+.globl final_place, hud_none
+.globl rival_picks, rival_ptr, menu_row, strategy_show, strategy_key   ;; menu.s
+.globl circuit_copy, key_either, rand_next
+.globl res_ground, res_names, res_box, res_pick, res_print, res_rule, result_texts   ;; result.s

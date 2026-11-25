@@ -30,6 +30,8 @@
     "race.s",
     "strategy.s",
     "hud.s",
+    "result.s",
+    "menu.s",
     "draw.s",
     "car.s",
     "pit.s",

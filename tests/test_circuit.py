@@ -108,6 +108,8 @@ def boot(emu):
     emu.call("input.text", {"text": 'run"liftandc\n'})
     for _ in range(1500):
         emu.run(1)
+        if emu.read("waiting", 1)[0] == CONST["WAIT_STRATEGY"]:
+            press(emu, 5, 0x7F)                     # past the strategy screen
         if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"] and emu.read("line_x", 1)[0] == CIRCUITS[0].line_x:
             return
     raise RuntimeError("the game did not start")
@@ -127,6 +129,25 @@ def choose(emu, number):
     assert emu.read("circuit_number", 1)[0] == number
 
 
+def press_title(emu):
+    """Runs until the grid has PRESS ANY KEY written whole: it takes turns with the name."""
+    for wanted in (False, True):
+        while (emu.read("hud_drawn", CARS + 1)[CARS] == CONST["HUD_PRESS"]) != wanted:
+            emu.run(1)
+    emu.run(30)
+
+
+def to_grid(emu, tries, step):
+    """Runs until the grid waits for a key, leaving the result of a race with one."""
+    for _ in range(tries):
+        emu.run(step)
+        waiting = emu.read("waiting", 1)[0]
+        if waiting in (CONST["WAIT_RESULT"], CONST["WAIT_STRATEGY"]):
+            press(emu, 5, 0x7F, 6)
+        elif waiting == CONST["WAIT_PRESS"]:
+            return
+
+
 @unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
 class Circuit(unittest.TestCase):
     @classmethod
@@ -143,9 +164,7 @@ class Circuit(unittest.TestCase):
             for _ in range(300):
                 emu.run(1)
                 titles.add(emu.read("hud_drawn", CARS + 1)[CARS])
-            while emu.read("hud_drawn", CARS + 1)[CARS] != CONST["HUD_PRESS"]:
-                emu.run(1)
-            emu.run(30)                             # it is written
+            press_title(emu)
             cls.grid = (grid, emu.read("cars", CARS * SIZE), titles, screen())
             cls.grid_state = emu.save()
             emu.key(5, 0x7F, True)                  # space
@@ -159,6 +178,10 @@ class Circuit(unittest.TestCase):
             for c in range(1, CARS):                # the rivals draw their aerodynamics: not for these scenes
                 for name, value in (("AERO", 1), ("DRAG", 0), ("DOWN", 0)):
                     emu.write(cars_at + c * SIZE + CONST["CAR_" + name], value)
+            # A race depends on the moment of the key: fixed, for the scenes not to move with it.
+            # Not every seed has them all (overtakes, a car alone coasting, every corner flat out).
+            emu.write("rand", 5)
+            emu.write("fwk_system_frame_count", 0)
             start = emu.save()
             emu.write("race_laps", 255)             # no end of race except in its own test
             def cars():
@@ -198,16 +221,22 @@ class Circuit(unittest.TestCase):
             # A whole race of 2 laps, its result and the start of the next one.
             emu.restore(start)
             emu.write("race_laps", 2)
-            cls.race, cls.race_screens = [], {}
+            cls.race, cls.race_screens, cls.waits, shown = [], {}, [], None
             while len(cls.race) < 4000:
                 emu.run(1)
                 cls.race.append((cars(), list(emu.read("order", CARS)), emu.read("finished", 1)[0],
                                  list(emu.read("hud_drawn", CARS + 1))))
                 done = cls.race[-1][2]
+                cls.waits.append(emu.read("waiting", 1)[0])
+                if shown is None and cls.waits[-1] == CONST["WAIT_RESULT"]:
+                    shown = len(cls.race) - 1
+                if shown is not None and len(cls.race) - shown in (100, 106, 160, 166):
+                    emu.key(5, 0x7F, len(cls.race) - shown in (100, 160))
                 if done == CARS and "result" not in cls.race_screens and len([r for r in cls.race if r[2] == CARS]) == 60:
                     cls.race_screens["result"] = (screen(), cls.race[-1][0], cls.race[-1][1])
-                if not done and len(cls.race) > 1 and any(r[2] == CARS for r in cls.race[-60:]) and cls.race[-30][2] == 0:
+                if shown is not None and not done and cls.waits[-1] == CONST["WAIT_PRESS"]:
                     break
+            emu.run(40)                             # the HUD of the grid, one item a frame
             cls.race_screens["next"] = (screen(), cars(), list(emu.read("order", CARS)))
             emu.restore(cls.grid_state)             # a key held from before the grid
             emu.key(5, 0x7F, True)
@@ -567,8 +596,10 @@ class Circuit(unittest.TestCase):
         self.assertEqual(self.race[0][0][byplace[0]].lap + laps, 3, "the line is crossed at the start of every lap and at the end")
         full = next(n for n, r in enumerate(self.race) if r[2] == CARS)
         self.assertEqual(self.race[full + 10][1], byplace)
+        result = next(n for n, w in enumerate(self.waits) if w >= CONST["WAIT_RESULT"])
+        self.assertAlmostEqual(result - full, CONST["RESULT_FRAMES"], delta=2)
         again = next(n for n in range(full, len(self.race)) if self.race[n][2] == 0)
-        self.assertAlmostEqual(again - full, CONST["RESULT_FRAMES"], delta=2)
+        self.assertGreater(again - result, 100, "the result goes without a key")
         self.assertEqual(self.race[again][1], [1, 2, 3, 0])
         self.assertTrue(all(c.lap == 0 and c.place == 0 for c in self.race[again][0]))
 
@@ -1037,10 +1068,7 @@ class Selection(unittest.TestCase):
                 emu.run(20)
                 if emu.read("finished", 1)[0] == CARS:
                     break
-            for _ in range(60):
-                emu.run(10)
-                if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"]:
-                    break
+            to_grid(emu, 60, 10)
             self.assertEqual(area(), first, "leftovers of the race")
             press(emu, 0, 0xFD)
             emu.run(40)
@@ -1131,14 +1159,8 @@ class Push(unittest.TestCase):
             emu.restore(cls.start)                  # the next race starts again in normal
             press(emu, *right)
             emu.write("race_laps", 1)
-            cls.reset = None
-            for _ in range(3000):
-                emu.run(1)
-                if emu.read("finished", 1)[0] == CARS and emu.read("waiting", 1)[0]:
-                    break
-                if emu.read("waiting", 1)[0]:
-                    cls.reset = (mode(), cars()[0])
-                    break
+            to_grid(emu, 3000, 1)
+            cls.reset = (mode(), cars()[0]) if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"] else None
 
     def check(self, mode, car):
         speed, burn, lift, hard = self.table[mode]
@@ -1299,10 +1321,7 @@ class Tyres(unittest.TestCase):
             emu.write("race_laps", 1)
             cls.draws = set()
             for _ in range(6):
-                for _ in range(300):
-                    emu.run(10)
-                    if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"]:
-                        break
+                to_grid(emu, 300, 10)
                 cls.fresh = cars()
                 cls.draws.update(c.tyre for c in cls.fresh[1:])
                 press(emu, 5, 0x7F, 6)
@@ -1743,6 +1762,446 @@ for _number, _circuit in enumerate(CIRCUITS[1:], 1):
     _name = "Circuit" + _circuit.name.title().replace(" ", "")
     globals()[_name] = unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")(
         type(_name, (OtherCircuit, unittest.TestCase), {"NUMBER": _number}))
+
+
+def glyphs():
+    """The font of the framework: per character, 9 rows of 2 bytes; 0 pixels are transparent."""
+    source = (GLASNOST / "framework/src/ui/text.inc").read_text().split("_fwk_text_default_small_digits")[0]
+    data = [int(v, 16) for v in re.findall(r"0x([0-9a-fA-F]{2})", source)]
+    order = "!" + " " * 8 + "0123456789?@ABCDEFGHIJKLMNOPQRSTUVWXYZ:/->"
+    return {c: [data[18 * k + 2 * y:18 * k + 2 * y + 2] for y in range(9)]
+            for k, c in enumerate(order) if c != " "}
+
+
+def over(ink, ground):
+    mask = (0xAA if ink & 0xAA else 0) | (0x55 if ink & 0x55 else 0)
+    return ink | (ground & ~mask & 0xFF)
+
+
+def zeros(text):
+    """The font draws 0 as O."""
+    return text.replace("0", "O")
+
+
+def read_text(screen, x, y, cells, ground=0):
+    """The text on the screen, '#' where there is none known; 0 reads as O."""
+    font = dict(glyphs())
+    text, solid = CONST["TEXT_BYTE"], CONST["TEXT_BYTE"]
+    font[" "] = [[0, 0] for _ in range(9)]
+    dot = [[CONST["RIGHT_PIXEL"] if r in (6, 7) else 0, 0] for r in range(9)]
+    plus = [[solid, CONST["LEFT_PIXEL"]] if r == 4 else [CONST["RIGHT_PIXEL"] if 2 <= r <= 6 else 0, 0]
+            for r in range(9)]
+    font["."], font["+"] = dot, plus
+    out = ""
+    for k in range(cells):
+        found = [screen[y + r][x + 2 * k:x + 2 * k + 2] for r in range(9)]
+        for c, art in font.items():
+            if all(found[r][i] == over(art[r][i], ground) for r in range(9) for i in range(2)):
+                out += c
+                break
+        else:
+            out += "#"
+    return zeros(out.rstrip())
+
+
+def seconds(frames):
+    tenths = min(frames, 4999) // 5
+    return f"{tenths // 10}.{tenths % 10}"
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Result(unittest.TestCase):
+    """The screen after the race."""
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        noi = (PROJECT / "build/obj/liftandcoast.noi").read_text()
+        cls.at = {n: int(a, 16) for n, a in re.findall(r"^DEF (\S+) (0x[0-9A-Fa-f]+)", noi, re.M)}
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            emu.run(60)
+            def screen():
+                return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def records():
+                raw = emu.read("results", CARS * CONST["RES_SIZE"])
+                out = []
+                for i in range(CARS):
+                    r = raw[i * CONST["RES_SIZE"]:(i + 1) * CONST["RES_SIZE"]]
+                    word = lambda k: r[CONST[k]] | r[CONST[k] + 1] << 8
+                    out.append(dict(best=word("RES_BEST"), time=word("RES_TIME"), pit=word("RES_PITTIME"),
+                                    tyre=r[CONST["RES_TYRE"]], stoplap=r[CONST["RES_STOPLAP"]]))
+                return out
+            def poke(name, offset, *values):
+                for k, v in enumerate(values):
+                    emu.write(cls.at[name] + offset + k, v)
+            def show():
+                for _ in range(600):
+                    emu.run(1)
+                    if emu.read("waiting", 1)[0] == CONST["WAIT_RESULT"]:
+                        break
+                emu.run(2)
+            press_title(emu)
+            cls.grid = screen()
+            start = emu.save()
+            def race(pit):
+                """A whole race; the player stops on lap 6 when pit."""
+                emu.restore(start)
+                press(emu, 5, 0x7F, 6)
+                samples, held = [], 0
+                for _ in range(12000):
+                    emu.run(1)
+                    now = cars()
+                    clock = emu.read("race_clock", 2)
+                    samples.append((clock[0] | clock[1] << 8, now))
+                    if pit and held == 0 and now[0].lap == 6:
+                        emu.key(0, 0xFB, True)
+                        held = len(samples)
+                    if held and len(samples) == held + 4:
+                        emu.key(0, 0xFB, False)
+                    if emu.read("finished", 1)[0] == CARS:
+                        return samples
+                raise RuntimeError("the race did not end")
+            cls.samples = race(True)
+            full = emu.save()
+            show()
+            cls.records, cls.last, cls.shown = records(), cars(), screen()
+            cls.fuel_bar = emu.read("fuel_bar", 1)[0]
+            emu.run(600)
+            cls.later = (emu.read("waiting", 1)[0], cars(), screen())
+            press(emu, 5, 0x7F, 6)
+            emu.run(60)
+            cls.menu = emu.read("waiting", 1)[0]
+            press(emu, 5, 0x7F, 6)
+            emu.run(100)
+            cls.back = (emu.read("waiting", 1)[0], cars(), screen())
+            # A key held when the result appears does not skip it.
+            emu.restore(full)
+            emu.key(5, 0x7F, True)
+            emu.run(CONST["RESULT_FRAMES"] + 100)
+            cls.held = [emu.read("waiting", 1)[0]]
+            emu.key(5, 0x7F, False)
+            emu.run(10)
+            cls.held.append(emu.read("waiting", 1)[0])
+            # Made up: a lapped car, a time past the minute, gaps too long, no lap timed.
+            emu.restore(full)
+            order = sorted(range(CARS), key=lambda i: (not cls.records_of(cars())[i], cars()[i].place))
+            first, second, third, fourth = order
+            size = CONST["RES_SIZE"]
+            def word(car, field, value):
+                poke("results", car * size + CONST[field], value & 255, value >> 8)
+            word(first, "RES_TIME", 3002)
+            word(second, "RES_TIME", 3002 + 5200)
+            word(third, "RES_BEST", 0xFFFF)
+            word(first, "RES_BEST", 403)            # the same tenth: both marked
+            word(second, "RES_BEST", 401)
+            word(fourth, "RES_BEST", 405)
+            poke("cars", fourth * SIZE + CONST["CAR_LAP"], CIRCUITS[0].laps - 2)
+            show()
+            cls.made = (order, screen())
+            cls.quiet = race(False)
+            show()
+            cls.unstopped = (records(), cars(), screen())
+
+    @staticmethod
+    def records_of(cars):
+        return [c.stops for c in cars]
+
+    @staticmethod
+    def order_of(cars):
+        """Numbers of the cars by their final place: those that did not stop, behind."""
+        return sorted(range(CARS), key=lambda i: cars[i].place + (0 if cars[i].stops else CARS))
+
+    def row(self, screen, place, player):
+        y = CONST["RES_ROWS_Y"] + place * CONST["RES_ROW_H"]
+        ground = CONST["PANEL_LINE"] if player else 0
+        columns = (("POS", 3, 1), ("NAME", CONST["RES_NAME_X"], 6), ("GAP", CONST["RES_GAP_X"], 8),
+                   ("TYRE", CONST["RES_TYRE_X"], 4), ("PIT", CONST["RES_PIT_X"], 3), ("BEST", CONST["RES_BEST_X"], 6))
+        return {name: read_text(screen, x, y, n, ground) for name, x, n in columns}
+
+    def measured(self, car):
+        """Best lap, time at the flag, frames in the pit and lap it went in, from the trace."""
+        crossings, flag, pit, lap = [], None, 0, 0
+        for (_, a), (clock, b) in zip(self.samples, self.samples[1:]):
+            if b[car].lap != a[car].lap:
+                crossings.append(clock)
+            if b[car].place and not a[car].place:
+                crossings.append(clock)
+                flag = clock
+            if b[car].pit and not b[car].place:
+                pit += 1
+                lap = lap or b[car].lap
+        return min(y - x for x, y in zip(crossings, crossings[1:])), flag, pit, lap
+
+    def test_what_is_noted_is_what_happened(self):
+        for car, record in enumerate(self.records):
+            best, flag, pit, lap = self.measured(car)
+            self.assertAlmostEqual(record["best"], best, delta=1, msg=f"best of {car}")
+            self.assertAlmostEqual(record["time"], flag, delta=1, msg=f"time of {car}")
+            self.assertAlmostEqual(record["pit"], pit, delta=2, msg=f"pit of {car}")
+            self.assertEqual(record["stoplap"], lap, f"stop lap of {car}")
+            self.assertEqual(record["tyre"], self.samples[0][1][car].tyre)
+            self.assertEqual(self.last[car].stops, 1)
+
+    def test_the_table_says_it(self):
+        names = ("YOU", "BLUE", "CYAN", "YELLOW")
+        order = self.order_of(self.last)
+        won = self.records[order[0]]
+        fastest = min(r["best"] for r in self.records) // 5
+        for place, car in enumerate(order):
+            record, c = self.records[car], self.last[car]
+            row = self.row(self.shown, place, car == 0)
+            if place == 0:
+                minutes, rest = divmod(won["time"], 3000)
+                gap = f"{minutes}:{rest // 500}{rest % 500 // 50}.{rest % 50 // 5}"
+            else:
+                gap = "+" + seconds(record["time"] - won["time"])
+            best = seconds(record["best"]) + ("!" if record["best"] // 5 == fastest else "")
+            want = dict(POS=str(place + 1), NAME=names[car], GAP=gap, TYRE="SMH"[record["tyre"]] + ">" + "SMH"[c.tyre],
+                        PIT=f"{record['stoplap']:2d}".rstrip(), BEST=best)
+            self.assertEqual(row, {k: zeros(v) for k, v in want.items()}, f"place {place + 1}")
+        self.assertEqual(read_text(self.shown, 29, 8, 11), "RACE RESULT")
+        self.assertEqual(read_text(self.shown, 48, CONST["RES_CIRCUIT_Y"], 4), "LAPS")
+        self.assertEqual(read_text(self.shown, 42, CONST["RES_CIRCUIT_Y"], 2), zeros(str(CIRCUITS[0].laps)))
+
+    def test_the_lines_of_the_player(self):
+        place = self.order_of(self.last).index(0)
+        me = self.last[0]
+        self.assertEqual(read_text(self.shown, CONST["RES_FINISH_X"], CONST["RES_GRID_Y"], 1), str(place + 1))
+        self.assertEqual(read_text(self.shown, CONST["RES_GAINED_X"], CONST["RES_GRID_Y"], 1), zeros(str(CARS - 1 - place)))
+        self.assertEqual(read_text(self.shown, CONST["RES_AERO_X"], CONST["RES_FUEL_Y"], 1), "SMC"[me.aero])
+        self.assertEqual(read_text(self.shown, CONST["RES_PITTIME_X"], CONST["RES_PIT_Y"], 5),
+                         zeros(seconds(self.records[0]["pit"])))
+        bar = self.shown[CONST["RES_FUEL_Y"] + 3][CONST["RES_BAR_X"]:CONST["RES_BAR_X"] + CONST["HUD_BAR_W"]]
+        level = min(CONST["HUD_BAR_W"], -(-((me.fuel + 255) // 256) // self.fuel_bar))
+        self.assertEqual(list(bar), [CONST["FUEL_BYTE"]] * level + [CONST["FUEL_EMPTY_BYTE"]] * (CONST["HUD_BAR_W"] - level))
+
+    def test_it_stays_until_a_key_and_then_the_grid_is_back(self):
+        waiting, cars, screen = self.later
+        self.assertEqual(waiting, CONST["WAIT_RESULT"])
+        self.assertEqual(screen, self.shown)
+        self.assertEqual([vars(c) for c in cars], [vars(c) for c in self.last])
+        self.assertEqual(self.menu, CONST["WAIT_STRATEGY"])
+        waiting, cars, screen = self.back
+        self.assertEqual(waiting, CONST["WAIT_PRESS"])
+        self.assertTrue(all(c.lap == 0 and c.place == 0 and c.stops == 0 for c in cars))
+        title = CONST["HUD_TITLE_Y"], CONST["HUD_TITLE_Y"] + CONST["HUD_TEXT_H"]     # it takes turns
+        for y in range(200):
+            if not title[0] <= y < title[1]:
+                self.assertEqual(screen[y], self.grid[y], f"leftovers of the result on line {y}")
+        self.assertEqual(self.held, [CONST["WAIT_RESULT_RELEASE"], CONST["WAIT_RESULT"]])
+
+    def test_long_gaps_laps_down_and_no_lap(self):
+        order, screen = self.made
+        rows = [self.row(screen, place, car == 0) for place, car in enumerate(order)]
+        self.assertEqual(rows[0]["GAP"], zeros("1:00.0"))
+        self.assertEqual(rows[1]["GAP"], "+99.9")
+        self.assertEqual(rows[2]["BEST"], "-")
+        self.assertEqual([rows[k]["BEST"] for k in (0, 1, 3)], [zeros(v) for v in ("8.0!", "8.0!", "8.1")])
+        self.assertEqual(rows[3]["GAP"], "+2 LAP")
+
+    def test_who_does_not_stop_is_behind(self):
+        records, cars, screen = self.unstopped
+        self.assertEqual(cars[0].stops, 0)
+        self.assertEqual(self.order_of(cars)[-1], 0)
+        row = self.row(screen, CARS - 1, True)
+        self.assertEqual((row["NAME"], row["GAP"], row["TYRE"], row["PIT"]), ("YOU", zeros("NO PIT"), "SMH"[cars[0].tyre], "-"))
+        self.assertEqual(read_text(screen, CONST["RES_PITTIME_X"], CONST["RES_PIT_Y"], 5), "-")
+        self.assertEqual(read_text(screen, CONST["RES_GAINED_X"], CONST["RES_GRID_Y"], 1), zeros("0"))
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Strategy(unittest.TestCase):
+    """The screen before a race."""
+    UP, DOWN, LEFT, RIGHT, SPACE = (0, 0xFE), (0, 0xFB), (1, 0xFE), (0, 0xFD), (5, 0x7F)
+
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        with BluePixel(HEADLESS, ROMS) as emu:
+            emu.load(PROJECT / "build/liftandcoast.dsk", PROJECT / "build/obj/liftandcoast.noi")
+            emu.run(150)
+            emu.call("input.text", {"text": 'run"liftandc\n'})
+            for _ in range(1500):
+                emu.run(1)
+                if emu.read("waiting", 1)[0] == CONST["WAIT_STRATEGY"]:
+                    break
+            emu.run(20)
+            def screen():
+                return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
+            def byte(name):
+                return emu.read(name, 1)[0]
+            def state():
+                return tuple(byte(n) for n in ("waiting", "menu_row", "circuit_number", "tyre_choice", "aero_choice"))
+            def picks():
+                return list(emu.read("rival_picks", CARS * CONST["PICK_SIZE"]))[CONST["PICK_SIZE"]:]
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def tap(key):
+                press(emu, *key)
+                emu.run(12)
+                return state(), screen()
+            cls.tables = dict(grip=list(emu.read("tyre_grip", 3)), rate=list(emu.read("tyre_rate", 3)),
+                              aero=[signed(v) for v in emu.read("aero_table", 6)])
+            cls.first = (state(), screen(), picks())
+            first = emu.save()
+            cls.rows = [tap(k)[0][1] for k in (cls.DOWN, cls.DOWN, cls.DOWN, cls.UP, cls.UP)]
+            emu.restore(first)
+            cls.circuits = [tap(cls.RIGHT) for _ in range(len(CIRCUITS))] + [tap(cls.LEFT)]
+            cls.same_picks = picks()
+            emu.restore(first)
+            tap(cls.DOWN)
+            cls.tyres = [tap(cls.RIGHT) for _ in range(3)] + [tap(cls.LEFT)]
+            tap(cls.DOWN)
+            cls.aeros = [tap(cls.RIGHT) for _ in range(3)] + [tap(cls.LEFT)]
+            emu.restore(first)
+            emu.key(*cls.RIGHT, True)               # held: one change
+            emu.run(60)
+            emu.key(*cls.RIGHT, False)
+            emu.run(12)
+            cls.held_change = state()
+            # Choose and go to the grid with the key held.
+            emu.restore(first)
+            for key in (cls.RIGHT, cls.DOWN, cls.RIGHT, cls.DOWN, cls.LEFT):
+                tap(key)
+            cls.chosen = (state(), picks())
+            emu.key(*cls.SPACE, True)
+            emu.run(80)
+            cls.held_space = byte("waiting")
+            emu.key(*cls.SPACE, False)
+            emu.run(60)
+            cls.grid = (state(), cars(), byte("line_x"))
+            # The shortcuts of the grid: another circuit and back, tyres, aero.
+            grid = emu.save()
+            cls.shortcuts = []
+            for key in (cls.RIGHT, cls.LEFT, cls.UP, cls.DOWN, cls.DOWN, (8, 0xDF)):
+                press(emu, *key)
+                emu.run(60)
+                cls.shortcuts.append((state(), cars(), picks()))
+            emu.restore(grid)
+            # Every race, new lots for the rivals, and what is shown is what they carry.
+            cls.races = []
+            for _ in range(5):
+                press(emu, 5, 0x7F, 6)
+                emu.write("race_laps", 1)
+                for _ in range(600):
+                    emu.run(10)
+                    if byte("waiting") == CONST["WAIT_RESULT"]:
+                        break
+                press(emu, 5, 0x7F, 6)
+                emu.run(60)
+                shown, lots = (state(), screen()), picks()
+                press(emu, *cls.SPACE, 6)
+                emu.run(60)
+                cls.races.append((shown, lots, cars()))
+
+    def row(self, screen, state, row, x, cells, line=0):
+        ground = CONST["PANEL_LINE"] if state[1] == row else 0
+        y = CONST["MENU_ROW_Y"] + row * CONST["MENU_ROW_H"] + line
+        return read_text(screen, x, y, cells, ground)
+
+    def bar(self, screen, row, x, width):
+        y = CONST["MENU_ROW_Y"] + row * CONST["MENU_ROW_H"] + CONST["MENU_LINE2"] + 3
+        part = list(screen[y][x:x + width])
+        level = part.count(CONST["FUEL_BYTE"])
+        self.assertEqual(part, [CONST["FUEL_BYTE"]] * level + [CONST["FUEL_EMPTY_BYTE"]] * (width - level))
+        return level
+
+    def rivals(self, screen):
+        out = []
+        for c in range(1, CARS):
+            y = CONST["MENU_RIVAL_Y"] + (c - 1) * 10
+            out.append(tuple(read_text(screen, x, y, n) for x, n in
+                             ((CONST["MENU_NAME_X"] + 4, 6), (CONST["MENU_RTYRE_X"], 1), (CONST["MENU_RAERO_X"], 1))))
+        return out
+
+    def want_rivals(self, lots):
+        size = CONST["PICK_SIZE"]
+        return [(name, "SMH"[lots[k * size]], "SMC"[lots[k * size + CONST["PICK_AERO"]]])
+                for k, name in enumerate(("BLUE", "CYAN", "YELLOW"))]
+
+    def test_the_game_starts_here(self):
+        state, screen, lots = self.first
+        self.assertEqual(state, (CONST["WAIT_STRATEGY"], 0, 0, CONST["TYRE_M"], CONST["AERO_M"]))
+        self.assertEqual(read_text(screen, 27, 4, 13), "RACE STRATEGY")
+        self.assertEqual(read_text(screen, 23, 189, 17), "SPACE TO THE GRID")
+        self.assertEqual(self.rivals(screen), self.want_rivals(lots))
+
+    def test_up_and_down_move_the_cursor_round(self):
+        self.assertEqual(self.rows, [1, 2, 0, 2, 1])
+
+    def test_left_and_right_change_the_circuit(self):
+        want = [(k + 1) % len(CIRCUITS) for k in range(len(CIRCUITS))] + [len(CIRCUITS) - 1]
+        for (state, screen), number in zip(self.circuits, want):
+            self.assertEqual(state[2], number)
+            name = self.row(screen, state, 0, CONST["MENU_VALUE_X"], 13)
+            self.assertEqual(name.strip(), zeros(CIRCUITS[number].name))
+            self.assertEqual(self.row(screen, state, 0, CONST["MENU_LAPS_X"], 2), zeros(str(CIRCUITS[number].laps)))
+        self.assertEqual(self.same_picks, self.first[2], "the lots do not change with the circuit")
+
+    def test_tyres_and_their_bars(self):
+        for (state, screen), tyre in zip(self.tyres, (2, 0, 1, 0)):
+            self.assertEqual(state[3], tyre)
+            self.assertEqual(self.row(screen, state, 1, CONST["MENU_VALUE_X"], 8), ("SOFT", "MEDIUM", "HARD")[tyre])
+            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR1_X"], 6), self.tables["grip"][tyre])
+            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR2_X"], 6), CONST["WEAR_SCALE"] - self.tables["rate"][tyre])
+
+    def test_every_value_fits_its_bar(self):
+        for k in range(3):
+            speed, corner = self.tables["aero"][2 * k:2 * k + 2]
+            for level, width in ((self.tables["grip"][k], 6), (CONST["WEAR_SCALE"] - self.tables["rate"][k], 6),
+                                 (CONST["SPEED_SCALE"] + speed, 2 * CONST["SPEED_SCALE"] - 1),
+                                 (CONST["CORNER_SCALE"] + corner, 2 * CONST["CORNER_SCALE"] - 1)):
+                self.assertTrue(0 <= level <= width, (k, level, width))
+
+    def test_aerodynamics_and_their_bars(self):
+        for (state, screen), aero in zip(self.aeros, (2, 0, 1, 0)):
+            self.assertEqual(state[4], aero)
+            self.assertEqual(self.row(screen, state, 2, CONST["MENU_VALUE_X"], 11),
+                             ("STRAIGHTS", "MIDDLE", "CORNERS")[aero])
+            speed, corner = self.tables["aero"][2 * aero:2 * aero + 2]
+            self.assertEqual(self.bar(screen, 2, CONST["MENU_BAR1_X"], 2 * CONST["SPEED_SCALE"] - 1),
+                             CONST["SPEED_SCALE"] + speed)
+            self.assertEqual(self.bar(screen, 2, CONST["MENU_BAR2_X"], 2 * CONST["CORNER_SCALE"] - 1),
+                             CONST["CORNER_SCALE"] + corner)
+
+    def test_a_held_key_acts_once(self):
+        self.assertEqual(self.held_change[2], 1)
+
+    def test_space_goes_to_the_grid_with_what_was_chosen(self):
+        (_, _, circuit, tyre, aero), lots = self.chosen
+        self.assertEqual((circuit, tyre, aero), (1, CONST["TYRE_H"], CONST["AERO_S"]))
+        self.assertEqual(self.held_space, CONST["WAIT_RELEASE"], "the same press does not start the race")
+        state, cars, line = self.grid
+        self.assertEqual(state[0], CONST["WAIT_PRESS"])
+        self.assertEqual(line, CIRCUITS[1].line_x)
+        self.assertEqual((cars[0].tyre, cars[0].aero), (tyre, aero))
+        self.carry(cars, lots)
+
+    def test_the_shortcuts_of_the_grid_keep_the_lots(self):
+        self.assertEqual([s[0][2] for s in self.shortcuts][:2], [2, 1], "the circuit changes")
+        self.assertGreater(len({(s[0][3], s[0][4]) for s in self.shortcuts}), 2, "tyres and aero change")
+        for state, cars, lots in self.shortcuts:
+            self.assertEqual(state[0], CONST["WAIT_PRESS"])
+            self.assertEqual(lots, self.chosen[1])
+            self.assertEqual((cars[0].tyre, cars[0].aero), state[3:5])
+            self.carry(cars, lots)
+
+    def carry(self, cars, lots):
+        size = CONST["PICK_SIZE"]
+        for k, car in enumerate(cars[1:]):
+            self.assertEqual([car.tyre, car.pit_lap, car.next, car.aero], lots[k * size:(k + 1) * size], f"rival {k + 1}")
+
+    def test_it_comes_back_after_each_race_with_new_lots(self):
+        for (state, screen), lots, cars in self.races:
+            self.assertEqual(state[0], CONST["WAIT_STRATEGY"])
+            self.assertEqual(state[1], 0)
+            self.assertEqual(self.rivals(screen), self.want_rivals(lots))
+            self.carry(cars, lots)
+        self.assertGreater(len({tuple(lots) for _, lots, _ in self.races}), 3)
 
 
 if __name__ == "__main__":

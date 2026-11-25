@@ -106,10 +106,7 @@ def main():
             out = []
             for k in range(races):
                 out.append(race(emu, number, k, "norm", on, types))
-                for _ in range(2500):
-                    emu.run(1)
-                    if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"]:
-                        break
+                t.to_grid(emu, 2500, 1)             # past the result, with a key
         wins = Counter(r["winner"] for r in out)
         places = [sum(r["cars"][c].place for r in out) / races for c in range(t.CARS)]
         dry = sum(c.fuel == 0 for r in out for c in r["cars"])

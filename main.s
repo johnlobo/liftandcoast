@@ -11,15 +11,21 @@ _main::
     ld hl, #game_palette
     ld de, #PALETTE_SIZE
     call cpct_setPalette_asm
-    ld a, #GRASS_BYTE
-    call fwk_video_clear_visible
-
-    call panel_draw
-    call hud_init
-    call circuit_load
+    call strategy_show
 
 loop:
     call fwk_system_wait_frame
+    ld a, (waiting)
+    cp #WAIT_RESULT
+    jr c, _lp_race
+    cp #WAIT_STRATEGY
+    jr nc, _lp_menu
+    call result_key
+    jr loop
+_lp_menu:
+    call strategy_key
+    jr loop
+_lp_race:
     ld hl, #car_draw             ;; first, ahead of the beam
     call cars_each
     ld a, (waiting)
@@ -29,6 +35,11 @@ loop:
     call start_key
     jr loop
 race_frame:
+    ld hl, (race_clock)
+    inc hl
+    ld (race_clock), hl
+    ld hl, #result_tick
+    call cars_each
     call push_key
     ld hl, #car_drive
     call cars_each
@@ -43,9 +54,23 @@ race_frame:
 
 
 
+;; The whole screen of the race, from nothing. Modified: AF,BC,DE,HL,IX,IY
+screen_start::
+    ld a, #GRASS_BYTE
+    call fwk_video_clear_visible
+    ld hl, #hud_none             ;; no title half written
+    ld (hud_next), hl
+    call panel_draw
+    call hud_init
+    jp circuit_load
+
 ;; Copy the tables of circuit_number, draw it and put the cars on its grid.
 ;; Modified: AF,BC,DE,HL,IX,IY
 circuit_load::
+    call circuit_copy
+    jr _cl_draw
+;; Copy the tables of circuit_number. Modified: AF,BC,DE,HL
+circuit_copy::
     ld a, (circuit_number)
     add a, a
     ld e, a
@@ -59,6 +84,8 @@ circuit_load::
     ld de, #circuit
     ld bc, #CIRCUIT_SIZE
     ldir
+    ret
+_cl_draw:
     ld a, (circuit_laps)
     ld (race_laps), a
     ld hl, #hud_laps

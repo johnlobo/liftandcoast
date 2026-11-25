@@ -20,7 +20,7 @@ hud_laps:: .ascii " 9"
 hud_next:: .dw hud_none           ;; next character of the title
 hud_next_x:: .db 0
 hud_char:: .db 0                  ;; string of one character
-hud_none: .db 0
+hud_none:: .db 0
 push_mode:: .db 0                ;; order of the player: PUSH_SAVE, PUSH_NORM, PUSH_PUSH
 tyre_choice:: .db TYRE_M          ;; of the player
 aero_choice:: .db AERO_M         ;; and its aerodynamics

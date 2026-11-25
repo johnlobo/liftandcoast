@@ -227,22 +227,26 @@ hud_push_x:
 ;; Fuel of the car in a place: a bar of HUD_BAR_W bytes, red when only one is left
 hud_bar:
     ld ix, #cars                 ;; the player
-    ld a, CAR_FUEL(ix)           ;; level, rounded up
+    call fuel_level
+    ld de, #(HUD_BAR_X * 256 + HUD_BAR_Y)
+    ld hl, #(HUD_BAR_W * 256 + FUEL_BYTE)
+    jp bar_draw
+
+;; Out: C = fuel of the car of IX in bytes of the bar, rounded up. Modified: AF,HL
+fuel_level::
+    ld a, CAR_FUEL(ix)
     add a, #0xFF                 ;; carry when the low byte is not 0
     ld a, CAR_FUEL+1(ix)
     adc a, #0
     ld c, #0
 _hb_level:
     or a
-    jr z, _hb_got
+    ret z
     inc c
     ld hl, #fuel_bar
     sub (hl)
     jr nc, _hb_level
-_hb_got:
-    ld de, #(HUD_BAR_X * 256 + HUD_BAR_Y)
-    ld hl, #(HUD_BAR_W * 256 + FUEL_BYTE)
-    jp bar_draw
+    ret
 
 ;; Letter and wear of the tyres of the player
 hud_tyre:
