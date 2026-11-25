@@ -23,6 +23,7 @@ hud_char: .db 0                  ;; string of one character
 hud_none: .db 0
 push_mode:: .db 0                ;; order of the player: PUSH_SAVE, PUSH_NORM, PUSH_PUSH
 tyre_choice:: .db TYRE_M          ;; of the player
+aero_choice:: .db AERO_M         ;; and its aerodynamics
 push_held: .db 0                 ;; 1 while its key is still down
 hud_cell: .db 0                  ;; cell of the item being drawn
 hud_drawn:: .ds HUD_ITEMS        ;; what each one shows, HUD_NONE when nothing
@@ -98,7 +99,12 @@ push_table:: .db -4, -1, 32, -1
 ;; Grip of new tyres (added to the speed of the corners) and wear in a frame: S, M, H
 tyre_grip:: .db 6, 4, 2
 tyre_rate:: .db 4, 3, 2
-tyre_letters: .ascii "SMH"
+tyre_letters: .ascii "SMH"          ;; and then those of the aerodynamics: straights, middle, corners
+    .ascii "SMC"
+;; Top speed and grip in the corners added by each aerodynamics, in sixteenths
+aero_table:: .db 6, -4
+    .db 0, 0
+    .db -6, 4
 hud_places: .asciz "1    2    3    4"
 hud_finish: .asciz "   FINISH    "
 hud_press:  .asciz "PRESS ANY KEY"
@@ -187,13 +193,13 @@ circuit_load:
 
 ;; The race starts with a key pressed after all were released: the one of RUN, or one
 ;; held from before, does not count. Left and right choose the circuit
-;; instead, and up and down the tyres of the player.
+;; instead, up and down the tyres of the player and A its aerodynamics.
 ;; Modified: AF,BC,DE,HL,IX,IY
 start_key:
     call cpct_isAnyKeyPressed_asm    ;; NZ when there is one
     or a
     ld hl, #waiting
-    jr z, _sk_released
+    jp z, _sk_released
     ld a, (hl)
     cp #WAIT_PRESS
     ret nz
@@ -215,6 +221,10 @@ start_key:
     call key_either
     ld c, #1
     jr nz, _sk_tyre
+    ld de, #KEY_A
+    ld hl, #JOY_FIRE2
+    call key_either
+    jr nz, _sk_aero
     xor a
     ld (waiting), a
     ld a, (fwk_system_frame_count)       ;; when the key is pressed changes the race
@@ -224,6 +234,19 @@ start_key:
     ld a, #RAND_SEED
 _sk_seed:
     ld (hl), a
+    ret
+_sk_aero:
+    ld a, (aero_choice)
+    inc a
+    cp #AEROS
+    jr c, _sk_aero_set
+    xor a
+_sk_aero_set:
+    ld (aero_choice), a
+    ld ix, #cars
+    call aero_set
+    ld a, #WAIT_RELEASE
+    ld (waiting), a
     ret
 _sk_tyre:
     ld a, (tyre_choice)
@@ -414,6 +437,17 @@ _rr_tyre:
 _rr_next:
     ld CAR_NEXT(ix), a
 _rr_planned:
+    ld a, CAR_AUTO(ix)           ;; aerodynamics: that of the player, or drawn
+    or a
+    ld a, (aero_choice)
+    jr z, _rr_aero
+    call rand_next
+    and #3
+    cp #AEROS
+    jr c, _rr_aero
+    ld a, #AERO_M
+_rr_aero:
+    call aero_set
     pop de
     add ix, de
     djnz _rr_car
@@ -763,7 +797,8 @@ panel_texts:
     PANEL_TEXT 1, 174, ^/"FUEL"/
     PANEL_TEXT 1, 187, ^/"TYRE"/
     PANEL_TEXT 42, 174, ^/"BOX"/
-    PANEL_TEXT 62, 174, ^/"TYRE"/
+    PANEL_TEXT 56, 174, ^/"TYRE"/
+    PANEL_TEXT 69, 174, ^/"AERO"/
     .db PANEL_END
 
 ;; Place numbers, and everything else of the HUD to be drawn. Modified: AF,BC,DE,HL,IX,IY
@@ -939,8 +974,10 @@ hud_tyre:
     jr z, hud_box
     cp #HUD_NEXT
     jr z, hud_next_tyre
+    cp #HUD_AERO
+    jr z, hud_aero
     cp #HUD_TYRE
-    jr nz, _ht_bar
+    jp nz, _ht_bar
     ld a, CAR_TYRE(ix)
     ld bc, #(HUD_TYRE_X * 256 + HUD_TYRE_Y)
 hud_letter:
@@ -963,6 +1000,12 @@ hud_letter:
     pop hl
     ld iy, #hud_char
     jp fwk_text_draw
+
+hud_aero:
+    ld a, CAR_AERO(ix)
+    add a, #TYRES                ;; its letters follow those of the tyres
+    ld bc, #(HUD_AERO_X * 256 + HUD_AERO_Y)
+    jr hud_letter
 
 hud_next_tyre:
     ld a, CAR_NEXT(ix)
@@ -2231,6 +2274,7 @@ top_speed:
     ld a, CAR_MAX(ix)
     add a, CAR_FORM(ix)
     add a, CAR_PUSH(ix)
+    add a, CAR_DRAG(ix)
     inc CAR_SLIP(ix)
     dec CAR_SLIP(ix)
     jr z, _ts_min
@@ -2283,6 +2327,21 @@ _rn_next:
     pop bc
     ret
 
+;; Set the aerodynamics A of the car of IX. Modified: AF,DE,HL
+aero_set:
+    ld CAR_AERO(ix), a
+    add a, a
+    ld e, a
+    ld d, #0
+    ld hl, #aero_table
+    add hl, de
+    ld a, (hl)
+    ld CAR_DRAG(ix), a
+    inc hl
+    ld a, (hl)
+    ld CAR_DOWN(ix), a
+    ret
+
 ;; Put new tyres of compound A on the car of IX. Modified: AF,DE,HL
 tyre_set:
     ld CAR_TYRE(ix), a
@@ -2332,6 +2391,7 @@ corner_limit:
     ld a, e
     ret z
     add a, CAR_GRIP(ix)
+    add a, CAR_DOWN(ix)
     cp #MIN_SPEED
     ret nc
     ld a, #MIN_SPEED

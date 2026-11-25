@@ -89,6 +89,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl cpct_isKeyPressed_asm
 .globl pit_x, pit_end, pit_places
 .globl fwk_text_draw_small_u8
+.globl aero_choice, aero_table
 .globl tyre_choice, tyre_grip, tyre_rate, rand
 .globl push_mode, push_table
 .globl waiting, cpct_isAnyKeyPressed_asm
@@ -176,7 +177,10 @@ CAR_NEXT = 44                    ;; tyres of its next stop
 CAR_STOPS = 45
 CAR_TIMER = 46                   ;; frames left of the stop
 CAR_PIT_LAP = 47                 ;; a rival stops from this lap on
-CAR_SIZE = 48
+CAR_AERO = 48                    ;; AERO_S, AERO_M or AERO_C
+CAR_DRAG = 49                    ;; added to its top speed, signed
+CAR_DOWN = 50                    ;; added to its speed in the corners, signed
+CAR_SIZE = 51
 CAR_COUNT = 4
 CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
 
@@ -186,7 +190,7 @@ CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
     .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
     .dw 0, 0
     .db DIST_MAX, 0, 0, 0, 0, team, TYRE_M, 0, 0, 0, 0
-    .db 0, 0, 0, 0, 0, 0
+    .db 0, 0, 0, 0, 0, 0, AERO_M, 0, 0
 .endm
 
 WP_MAX = 16                      ;; waypoints a circuit can have
@@ -301,6 +305,8 @@ JOY_LEFT = 0x0409
 KEY_UP = 0x0100                  ;; and the same of up and down
 KEY_DOWN = 0x0400
 JOY_UP = 0x0109
+KEY_A = 0x2008                   ;; and Key_A and Joy0_Fire2: the aerodynamics
+JOY_FIRE2 = 0x2009
 JOY_DOWN = 0x0209
 WAIT_PRESS = 1
 
@@ -324,12 +330,17 @@ RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side c
 HUD_TYRE = HUD_PUSH + PUSH_MODES ;; letter of the tyres, and their wear
 HUD_BOX = HUD_TYRE + 2
 HUD_NEXT = HUD_TYRE + 3
-HUD_ITEMS = HUD_TYRE + 4         ;; the cells, the title and the fuel, push, tyres and pit of the player
+HUD_AERO = HUD_TYRE + 4
+HUD_ITEMS = HUD_TYRE + 5         ;; the cells, the title and the fuel, push, tyres and pit of the player
 HUD_PUSH = CAR_COUNT + 2         ;; first item of the push modes
 HUD_PUSH_X = 42
 HUD_PUSH_Y = 160
 HUD_PUSH_W = 10
 HUD_PUSH_H = 11
+AERO_S = 0                      ;; more top speed, less grip in the corners
+AERO_M = 1
+AERO_C = 2                       ;; the other way round
+AEROS = 3
 TYRE_S = 0
 TYRE_M = 1
 TYRE_H = 2
@@ -337,11 +348,13 @@ TYRES = 3
 TYRE_LIFE = 16                   ;; sixteenths of grip a tyre can lose; bytes of its bar
 HUD_TYRE_X = 11
 HUD_TYRE_Y = 187
-HUD_BOX_X = 49
+HUD_BOX_X = 48
 HUD_BOX_Y = 173
-HUD_BOX_W = 8
-HUD_NEXT_X = 72
+HUD_BOX_W = 7
+HUD_NEXT_X = 65
 HUD_NEXT_Y = 174
+HUD_AERO_X = 78
+HUD_AERO_Y = 174
 HUD_WEAR_X = 15
 HUD_WEAR_Y = 189
 PUSH_SAVE = 0

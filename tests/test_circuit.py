@@ -44,7 +44,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "TYRE", "GRIP", "HARD", "BOX", "PIT", "NEXT", "STOPS", "TIMER", "PIT_LAP", "LAP", "PLACE"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "TYRE", "GRIP", "HARD", "AERO", "DRAG", "DOWN", "BOX", "PIT", "NEXT", "STOPS", "TIMER", "PIT_LAP", "LAP", "PLACE"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fuel = raw[CONST["CAR_FUEL"]] | raw[CONST["CAR_FUEL"] + 1] << 8
         self.slip = raw[CONST["CAR_SLIP"]]
@@ -154,6 +154,11 @@ class Circuit(unittest.TestCase):
             cls.started = emu.read("waiting", 1)[0]
             if cls.started:
                 raise RuntimeError("the race did not start with the key")
+            cars_at = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)", (PROJECT / "build/obj/liftandcoast.noi").read_text(),
+                                    re.M)[1], 16)
+            for c in range(1, CARS):                # the rivals draw their aerodynamics: not for these scenes
+                for name, value in (("AERO", 1), ("DRAG", 0), ("DOWN", 0)):
+                    emu.write(cars_at + c * SIZE + CONST["CAR_" + name], value)
             start = emu.save()
             emu.write("race_laps", 255)             # no end of race except in its own test
             def cars():
@@ -1231,6 +1236,8 @@ class Tyres(unittest.TestCase):
             def panel(x, w, y, h):
                 return [bytes(emu.read(0xC000 + (k & 7) * 0x800 + (k >> 3) * 80 + x, w)) for k in range(y, y + h)]
             cls.grip = [signed(b) for b in emu.read("tyre_grip", 3)]
+            table = emu.read("aero_table", 6)
+            cls.aero = [(signed(table[2 * k]), signed(table[2 * k + 1])) for k in range(3)]
             cls.rate = list(emu.read("tyre_rate", 3))
             cls.speeds = list(emu.read("corner_speed", WAYPOINTS))
             cls.choices = []
@@ -1334,20 +1341,31 @@ class Tyres(unittest.TestCase):
                 t = [f[c] for f in run]
                 for n, (a, b) in enumerate(zip(t, t[1:])):
                     if a.wp != b.wp:
-                        limit = max(CONST["MIN_SPEED"], self.speeds[a.wp] + signed(a.grip))
+                        limit = max(CONST["MIN_SPEED"], self.speeds[a.wp] + signed(a.grip) + signed(a.down))
                         self.assertLessEqual(b.speed, limit, f"car {c} frame {n}")
-            entry = [b[c].speed for a, b in zip(run, run[1:]) for c in range(CARS) if (a[c].wp, b[c].wp) == (1, 2)]
-            first, last = max(entry[:8]), max(entry[-8:])       # two laps of all, in a slow corner
-            self.assertGreater(first, last, compound)
+        # Fresh tyres against worn ones, in all the corners the cars took: the speed they entered
+        # at, less what the aerodynamics adds.
+        low, high = [], []
+        for run, _ in self.races.values():
+            for a, b in zip(run, run[1:]):
+                for c in range(CARS):
+                    if a[c].wp != b[c].wp and not a[c].pit:
+                        sample = (b[c].speed - signed(b[c].down) - self.speeds[a[c].wp], a[c].wear >> 8)
+                        (low if sample[1] < 3 else high if sample[1] >= 6 else []).append(sample[0])
+        self.assertGreater(len(low), 15)
+        self.assertGreater(len(high), 15)
+        self.assertGreater(sum(low) / len(low), sum(high) / len(high) + 3, "worn tyres are not slower")
 
     def test_compounds_trade_grip_for_life(self):
         self.assertEqual(self.grip, sorted(self.grip, reverse=True))
         self.assertEqual(self.rate, sorted(self.rate, reverse=True))
         final = {k: run[-1][0].wear for k, (run, _) in self.races.items()}
         self.assertTrue(final[0] > final[1] > final[2], final)
-        # The fastest corner of any circuit with the best tyres stays in the turn_dist entry of 5 steps.
-        fastest = max(v for c in CIRCUITS for v in c.speeds) * CONST["SPEED_STEP"] + max(self.grip)
-        self.assertLessEqual((fastest + CONST["SPEED_STEP"] // 2) // CONST["SPEED_STEP"], 5)
+        # The fastest corner of any circuit with the best tyres and aerodynamics stays in the entries of
+        # turn_dist that were tuned (up to 6 steps).
+        fastest = (max(v for c in CIRCUITS for v in c.speeds) * CONST["SPEED_STEP"] + max(self.grip)
+                   + max(self.aero[k][1] for k in range(3)))
+        self.assertLessEqual((fastest + CONST["SPEED_STEP"] // 2) // CONST["SPEED_STEP"], 6, "turn_dist is tuned to 6")
 
     def test_pushing_wears_more(self):
         steps = {b[0].wear - a[0].wear for a, b in zip(self.hard[20:], self.hard[21:])}
@@ -1414,7 +1432,7 @@ class Pit(unittest.TestCase):
                     press(emu, *key)
                 emu.run(40)
                 car = cars()[0]
-                cls.orders.append((car.box, car.next, panel(49, 8, 173, 11), panel(72, 2, 174, 9)))
+                cls.orders.append((car.box, car.next, panel(48, 7, 173, 11), panel(65, 2, 174, 9)))
             # The player stops in the first laps, alone: the rivals never do.
             emu.restore(start)
             for c in (1, 2, 3):
@@ -1429,7 +1447,7 @@ class Pit(unittest.TestCase):
             for _ in range(40):
                 emu.run(1)
                 cls.stop.append(cars())
-            cls.ok = panel(49, 8, 173, 11)
+            cls.ok = panel(48, 7, 173, 11)
             # All of them on the same lap.
             emu.restore(start)
             for c in range(CARS):
@@ -1605,6 +1623,105 @@ class Pit(unittest.TestCase):
     def test_geometry_is_that_of_the_generator(self):
         c = self.circuit
         self.assertEqual(self.geometry, (c.pit_x, c.pit_x + c.pit, c.places))
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Aero(unittest.TestCase):
+    """The aerodynamics of the menu: straights, middle or corners."""
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        key_a, fire2 = (8, 0xDF), (9, 0xDF)
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            emu.run(60)
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def letter():
+                return tuple(bytes(emu.read(0xC000 + (k & 7) * 0x800 + (k >> 3) * 80 + 78, 2)) for k in range(174, 183))
+            table = emu.read("aero_table", 6)
+            cls.table = [(signed(table[2 * k]), signed(table[2 * k + 1])) for k in range(3)]
+            cls.grip = [signed(b) for b in emu.read("tyre_grip", 3)]
+            cls.speeds = list(emu.read("corner_speed", WAYPOINTS))
+            cls.menu = []
+            for key in (None, key_a, key_a, key_a, fire2, fire2, fire2):
+                if key:
+                    press(emu, *key)
+                emu.run(40)
+                car = cars()[0]
+                cls.menu.append((emu.read("aero_choice", 1)[0], car, emu.read("waiting", 1)[0], letter()))
+            cls.start = emu.save()
+            cls.runs, cls.rivals = {}, set()
+            for aero in range(3):
+                emu.restore(cls.start)
+                while emu.read("aero_choice", 1)[0] != aero:
+                    press(emu, *key_a)
+                    emu.run(20)
+                press(emu, 5, 0x7F, 6)
+                run = []
+                while len(run) < 3000:
+                    emu.run(1)
+                    run.append(cars())
+                cls.runs[aero] = run
+                cls.rivals.update(c.aero for c in run[0][1:])
+            for _ in range(5):                      # the draw of the rivals changes with the race
+                emu.restore(cls.start)
+                emu.run(7 * _)
+                press(emu, 5, 0x7F, 6)
+                emu.run(3)
+                cls.rivals.update(c.aero for c in cars()[1:])
+
+    def test_the_key_goes_round_the_three(self):
+        self.assertEqual([m[0] for m in self.menu], [1, 2, 0, 1, 2, 0, 1])
+        for choice, car, waiting, _ in self.menu:
+            self.assertEqual((car.aero, signed(car.drag), signed(car.down)), (choice,) + self.table[choice])
+            self.assertEqual(waiting, CONST["WAIT_PRESS"], "the race does not start")
+
+    def test_letters_of_the_panel(self):
+        letters = {m[0]: m[3] for m in self.menu}
+        self.assertEqual(len(set(letters.values())), 3)
+        for choice, _, _, letter in self.menu:
+            self.assertEqual(letter, letters[choice], "leftovers of another letter")
+
+    def test_the_straights_and_the_corners_pull_opposite_ways(self):
+        self.assertGreater(self.table[0][0], 0)
+        self.assertLess(self.table[0][1], 0)
+        self.assertEqual(self.table[1], (0, 0))
+        self.assertEqual((self.table[0][0], self.table[0][1]), (-self.table[2][0], -self.table[2][1]))
+        top = {k: max(f[0].speed for f in run[200:] if not f[0].turn) for k, run in self.runs.items()}
+        self.assertGreater(top[0], top[1])
+        self.assertGreater(top[1], top[2])
+
+    def test_corner_limit_includes_the_aerodynamics(self):
+        for aero, run in self.runs.items():
+            checked = 0
+            for a, b in zip(run, run[1:]):
+                if a[0].wp != b[0].wp:
+                    limit = max(CONST["MIN_SPEED"], self.speeds[a[0].wp] + signed(a[0].grip) + self.table[aero][1])
+                    self.assertLessEqual(b[0].speed, limit, f"aero {aero}")
+                    checked += 1
+            self.assertGreater(checked, 5)
+        slow = {k: min(b[0].speed - self.speeds[a[0].wp] for a, b in zip(run, run[1:])
+                       if a[0].wp != b[0].wp and not a[0].pit and a[0].speed >= self.speeds[a[0].wp]) for k, run in self.runs.items()}
+        self.assertLessEqual(slow[0], self.table[0][1] + signed(self.runs[0][0][0].grip) + CONST["SPEED_STEP"])
+
+    def test_the_straights_include_it_too(self):
+        for aero, run in self.runs.items():
+            for f in run[100:]:
+                car = f[0]
+                self.assertLessEqual(car.speed, CONST["MIN_SPEED"] * 0 + car.top + CONST["SPEED_STEP"], f"aero {aero}")
+            self.assertTrue(any(f[0].top != run[0][0].top for f in run), "form, slipstream and push move it")
+        base = {k: run[0][0].top for k, run in self.runs.items()}
+        self.assertEqual(base[0] - base[1], self.table[0][0])
+        self.assertEqual(base[2] - base[1], self.table[2][0])
+
+    def test_rivals_draw_theirs_and_it_applies_from_the_start(self):
+        self.assertGreaterEqual(len(self.rivals), 2)
+        for aero, run in self.runs.items():
+            self.assertEqual(run[0][0].aero, aero)
+            for c in run[0][1:]:
+                self.assertEqual((signed(c.drag), signed(c.down)), self.table[c.aero])
 
 
 for _number, _circuit in enumerate(CIRCUITS[1:], 1):
