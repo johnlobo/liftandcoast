@@ -3,9 +3,11 @@
 Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
 Cuatro coches autónomos corren en uno de cinco circuitos: giran en arco con 16 direcciones, levantan el pie antes
 de cada curva y adelantan por otro de los tres carriles gracias al rebufo. El ritmo de cada coche varía en cada
-vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza.
+vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza (el instante cambia el azar).
 En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `main.s`):
-más punta y más consumo, o levantar antes y gastar menos. El box y los neumáticos del panel aún no hacen nada.
+más punta y más consumo, o levantar antes y gastar menos. Antes de salir, arriba y abajo eligen neumático
+(`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`). Se desgastan en las curvas, más con `PUSH`, y cada
+256 unidades restan un dieciseisavo a la velocidad de curva. Los rivales sortean el suyo. El box aún no hace nada.
 El coche rojo, el del jugador, sale último. Las velocidades van en dieciseisavos de paso (`SPEED_STEP`), para que una
 mejora pueda valer un 3 o un 6 %: forma y rebufo son `FORM_STEP` y `SLIP_GAIN`.
 

@@ -87,6 +87,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y
 .globl circuits, circuits_count, wp_count, line_x, lane_length, fuel_start, circuit_number
 .globl cpct_isKeyPressed_asm
+.globl tyre_choice, tyre_grip, tyre_rate, rand
 .globl push_mode, push_table
 .globl waiting, cpct_isAnyKeyPressed_asm
 .globl burn_rate
@@ -163,7 +164,11 @@ CAR_RES = 33                     ;; and what is left for the next
 CAR_PUSH = 34                    ;; added to its top speed, signed: the push of the player
 CAR_BURN = 35                    ;; added to the fuel it burns in a frame, signed
 CAR_AUTO = 36                    ;; 0 for the player, who decides how early to lift
-CAR_SIZE = 37
+CAR_TYRE = 37                    ;; TYRE_S, TYRE_M or TYRE_H
+CAR_WEAR = 38                    ;; 16 bits, up to TYRE_LIFE * 256
+CAR_GRIP = 40                    ;; added to the speed of the corners, signed
+CAR_HARD = 41                    ;; added to the wear in a frame, signed: the push of the player
+CAR_SIZE = 42
 CAR_COUNT = 4
 CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
 
@@ -172,7 +177,7 @@ CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
     .dw game_car_sprites + CAR_SPRITE_SET * team
     .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
     .dw 0, 0
-    .db DIST_MAX, 0, 0, 0, 0, team
+    .db DIST_MAX, 0, 0, 0, 0, team, TYRE_M, 0, 0, 0, 0
 .endm
 
 WP_MAX = 16                      ;; waypoints a circuit can have
@@ -256,6 +261,10 @@ KEY_RIGHT = 0x0200               ;; Key_CursorRight, Key_CursorLeft, Joy0_Right 
 KEY_LEFT = 0x0101                ;; CPCtelera
 JOY_RIGHT = 0x0809
 JOY_LEFT = 0x0409
+KEY_UP = 0x0100                  ;; and the same of up and down
+KEY_DOWN = 0x0400
+JOY_UP = 0x0109
+JOY_DOWN = 0x0209
 WAIT_PRESS = 1
 
 STOP_X = 22                      ;; a finished car stops at line_x - STOP_X + STOP_STEP * place: each
@@ -275,12 +284,22 @@ RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side c
 
 ;; HUD, on the grass inside the track: a title, and one cell per place with its
 ;; number, the colour of the car and its lap.
-HUD_ITEMS = HUD_PUSH + PUSH_MODES        ;; the cells, the title, the fuel of the player and its push
+HUD_TYRE = HUD_PUSH + PUSH_MODES ;; letter of the tyres, and their wear
+HUD_ITEMS = HUD_TYRE + 2         ;; the cells, the title and the fuel, push and tyres of the player
 HUD_PUSH = CAR_COUNT + 2         ;; first item of the push modes
 HUD_PUSH_X = 42
 HUD_PUSH_Y = 160
 HUD_PUSH_W = 10
 HUD_PUSH_H = 11
+TYRE_S = 0
+TYRE_M = 1
+TYRE_H = 2
+TYRES = 3
+TYRE_LIFE = 16                   ;; sixteenths of grip a tyre can lose; bytes of its bar
+HUD_TYRE_X = 11
+HUD_TYRE_Y = 187
+HUD_WEAR_X = 15
+HUD_WEAR_Y = 189
 PUSH_SAVE = 0
 PUSH_NORM = 1
 PUSH_PUSH = 2

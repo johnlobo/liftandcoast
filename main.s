@@ -22,6 +22,7 @@ hud_next_x: .db 0
 hud_char: .db 0                  ;; string of one character
 hud_none: .db 0
 push_mode:: .db 0                ;; order of the player: PUSH_SAVE, PUSH_NORM, PUSH_PUSH
+tyre_choice:: .db TYRE_M          ;; of the player
 push_held: .db 0                 ;; 1 while its key is still down
 hud_cell: .db 0                  ;; cell of the item being drawn
 hud_drawn:: .ds HUD_ITEMS        ;; what each one shows, HUD_NONE when nothing
@@ -57,7 +58,7 @@ gap_min:  .db 0                  ;; gap below which the car follows
 coasting: .db 0                  ;; 1 while the car of this turn is off the throttle
 limit:    .db 0                  ;; top speed for this frame: corner, car very close
 clear:    .db 0                  ;; gap another lane needs to be clear
-rand:     .db RAND_SEED
+rand::    .db RAND_SEED
 pace:     .db 0                  ;; cruising speed for this frame
 
 .area _CODE
@@ -82,10 +83,15 @@ turn_dist:: .db 16, 16, 16, 16, 17, 17, 18, 19, 18
 push_names: .asciz "SAVE"
     .asciz "NORM"
     .asciz "PUSH"
-;; Top speed, fuel burned in a frame on the throttle and lines it lifts, by push mode
-push_table:: .db -4, -1, 32
-    .db 0, 0, 12
-    .db 12, 2, 0
+;; Top speed, fuel burned in a frame on the throttle and lines it lifts and wear of the
+;; tyres in a frame, by push mode
+push_table:: .db -4, -1, 32, -1
+    .db 0, 0, 12, 0
+    .db 12, 2, 0, 1
+;; Grip of new tyres (added to the speed of the corners) and wear in a frame: S, M, H
+tyre_grip:: .db 6, 4, 2
+tyre_rate:: .db 4, 3, 2
+tyre_letters: .ascii "SMH"
 hud_places: .asciz "1    2    3    4"
 hud_finish: .asciz "   FINISH    "
 hud_press:  .asciz "PRESS ANY KEY"
@@ -173,7 +179,8 @@ circuit_load:
     jp race_reset
 
 ;; The race starts with a key pressed after all were released: the one of RUN, or one
-;; held from before, does not count. Left and right choose the circuit instead.
+;; held from before, does not count. Left and right choose the circuit
+;; instead, and up and down the tyres of the player.
 ;; Modified: AF,BC,DE,HL,IX,IY
 start_key:
     call cpct_isAnyKeyPressed_asm    ;; NZ when there is one
@@ -191,7 +198,37 @@ start_key:
     ld hl, #JOY_LEFT
     call key_either
     jr nz, _sk_previous
+    ld de, #KEY_UP
+    ld hl, #JOY_UP
+    call key_either
+    ld c, #TYRES - 1             ;; one back
+    jr nz, _sk_tyre
+    ld de, #KEY_DOWN
+    ld hl, #JOY_DOWN
+    call key_either
+    ld c, #1
+    jr nz, _sk_tyre
     xor a
+    ld (waiting), a
+    ld a, (fwk_system_frame_count)       ;; when the key is pressed changes the race
+    ld hl, #rand
+    xor (hl)
+    jr nz, _sk_seed
+    ld a, #RAND_SEED
+_sk_seed:
+    ld (hl), a
+    ret
+_sk_tyre:
+    ld a, (tyre_choice)
+    add a, c
+    cp #TYRES
+    jr c, _sk_chosen
+    sub #TYRES
+_sk_chosen:
+    ld (tyre_choice), a
+    ld ix, #cars
+    call tyre_set
+    ld a, #WAIT_RELEASE
     ld (waiting), a
     ret
 _sk_next:
@@ -248,7 +285,7 @@ push_set:
     ld (push_mode), a
     ld e, a
     add a, a
-    add a, e
+    add a, a
     ld e, a
     ld d, #0
     ld hl, #push_table
@@ -261,6 +298,9 @@ push_set:
     inc hl
     ld a, (hl)
     ld (cars + CAR_LIFT), a
+    inc hl
+    ld a, (hl)
+    ld (cars + CAR_HARD), a
     ret
 
 ;; In: DE, HL = keys. Out: NZ when one of them is pressed. Modified: AF,BC,DE,HL
@@ -305,6 +345,19 @@ _rr_car:
     ld CAR_FUEL+1(ix), h
     ld CAR_LAP_FUEL(ix), l
     ld CAR_LAP_FUEL+1(ix), h
+    push de
+    ld a, CAR_AUTO(ix)           ;; the rivals draw their tyres
+    or a
+    ld a, (tyre_choice)
+    jr z, _rr_tyre
+    call rand_next
+    and #3
+    cp #TYRES
+    jr c, _rr_tyre
+    ld a, #TYRE_M
+_rr_tyre:
+    call tyre_set
+    pop de
     add ix, de
     djnz _rr_car
     xor a
@@ -343,7 +396,7 @@ _re_count:
     ret nz
     ld hl, #car_wipe
     call cars_each
-    jr race_reset
+    jp race_reset
 
 ;; Wipe the drawing of the car of IX. Modified: AF,BC,DE,HL
 car_wipe:
@@ -590,8 +643,8 @@ boxes_draw:
     pop hl
     jr boxes_draw
 
-;; Static part of the panel: solid boxes and texts of two tables. The pit and
-;; the tyres do nothing yet.
+;; Static part of the panel: solid boxes and texts of two tables. The pit does
+;; nothing yet.
 ;; Modified: AF,BC,DE,HL,IX,IY
 panel_draw:
     call fwk_text_init
@@ -630,13 +683,11 @@ panel_boxes:
     PANEL_BOX 40, 158, 40, 1, PANEL_LINE
     PANEL_BOX 40, 160, 1, 39, PANEL_LINE
     PANEL_BOX 1, 161, 3, 9, TEAM_0
-    PANEL_BOX 15, 189, 22, 5, FUEL_EMPTY_BYTE    ;; tyres
-    PANEL_BOX 15, 189, 15, 5, TYRE_BYTE
     PANEL_BOX 49, 173, 8, 11, FUEL_LOW_BYTE      ;; BOX: YES
     .db PANEL_END
 panel_texts:
     PANEL_TEXT 1, 174, ^/"FUEL"/
-    PANEL_TEXT 1, 187, ^/"TYRE M"/
+    PANEL_TEXT 1, 187, ^/"TYRE"/
     PANEL_TEXT 42, 174, ^/"BOX"/
     PANEL_TEXT 50, 174, ^/"YES"/
     PANEL_TEXT 62, 174, ^/"TYRE H"/
@@ -670,6 +721,8 @@ _hu_item:
     ld (hud_item), a
     cp #CAR_COUNT
     jp z, hud_title
+    cp #HUD_TYRE
+    jp nc, hud_tyre
     cp #HUD_PUSH
     jp nc, hud_push
     cp #CAR_COUNT
@@ -802,36 +855,81 @@ _hb_level:
     sub (hl)
     jr nc, _hb_level
 _hb_got:
-    ld a, c
-    cp #HUD_BAR_W
-    jr c, _hb_fits
-    ld a, #HUD_BAR_W
-_hb_fits:
-    ld c, a
+    ld de, #(HUD_BAR_X * 256 + HUD_BAR_Y)
+    ld hl, #(HUD_BAR_W * 256 + FUEL_BYTE)
+    jr bar_draw
+
+;; Letter and wear of the tyres of the player
+hud_tyre:
+    ld ix, #cars
+    cp #HUD_TYRE
+    jr nz, _ht_bar
+    ld a, CAR_TYRE(ix)
     call hud_changed
     ret z
+    ld hl, #tyre_letters
+    call table_get
+    ld (hud_char), a
+    ld hl, #HUD_TYRE_Y
+    ld c, #HUD_TYRE_X
+    call fwk_video_get_ptr
+    push hl
+    ex de, hl
+    xor a                        ;; GRASS_BYTE
+    ld bc, #(HUD_TEXT_H * 256 + HUD_CHAR_W)
+    call cpct_drawSolidBox_asm
+    pop hl
+    ld iy, #hud_char
+    jp fwk_text_draw
+_ht_bar:
+    ld a, #TYRE_LIFE
+    sub CAR_WEAR+1(ix)
+    ld c, a
+    ld de, #(HUD_WEAR_X * 256 + HUD_WEAR_Y)
+    ld hl, #(TYRE_LIFE * 256 + TYRE_BYTE)
+
+;; Bar of the current item, red when only one byte is left.
+;; In: C = level, D = x, E = y, H = width, L = solid byte. Modified: AF,BC,DE,HL
+bar_draw:
+    ld a, c
+    cp h
+    jr c, _bd_fits
+    ld a, h
+_bd_fits:
+    ld c, a
+    push de
+    push hl
+    call hud_changed
+    pop hl
+    pop de
+    ret z
+    push hl
     push bc
-    ld hl, #HUD_BAR_Y
-    ld c, #HUD_BAR_X
+    ld c, d
+    ld l, e
+    ld h, #0
     call fwk_video_get_ptr
     ex de, hl                    ;; DE = screen address
-    pop bc                       ;; C = level
+    pop bc
+    pop hl
     ld a, c
     or a
-    jr z, _hb_empty
+    jr z, _bd_empty
+    push hl
     push bc
     push de
     cp #2
-    ld a, #FUEL_BYTE
-    jr nc, _hb_colour
+    ld a, l
+    jr nc, _bd_colour
     ld a, #FUEL_LOW_BYTE
-_hb_colour:
+_bd_colour:
     ld b, #HUD_BAR_H
     call cpct_drawSolidBox_asm
     pop de
     pop bc
-_hb_empty:
-    ld a, #HUD_BAR_W
+    pop hl
+_bd_empty:
+    ld a, h
     sub c
     ret z
     ld l, c
@@ -1293,8 +1391,7 @@ _cd_lift_zone:
     ;; Lift and coast: no throttle, and the speed falls slowly to COAST_FLOOR or that of
     ;; the corner, whichever is lower; there it is held
     ld a, CAR_WP(ix)
-    ld hl, #corner_speed
-    call table_get
+    call corner_limit
     cp #COAST_FLOOR
     jr c, _cd_floor
     ld a, #COAST_FLOOR
@@ -1317,8 +1414,7 @@ _cd_turning:
 _cd_previous:
     dec a
 _cd_corner:
-    ld hl, #corner_speed
-    call table_get
+    call corner_limit
 _cd_limit:
     ld (limit), a
     call top_speed
@@ -1394,6 +1490,8 @@ _cd_pass:
     ld a, CAR_TURN(ix)
     or a
     jr z, _cd_wanted
+    call tyre_wear
+    ld a, CAR_TURN(ix)
     ld c, #0
 _cd_arc:
     inc c                        ;; C = headings the straight is still away from
@@ -1659,15 +1757,7 @@ _ts_store:
 ;; Roll the form of the car of IX for a lap: -1 and 1 with odds 1/4 each.
 ;; Modified: AF,B
 new_form:
-    ld a, (rand)
-    ld b, #RAND_STEPS
-_nf_step:
-    add a, a
-    jr nc, _nf_next
-    xor #RAND_TAPS
-_nf_next:
-    djnz _nf_step
-    ld (rand), a
+    call rand_next
     ld CAR_FORM(ix), #0
     and #3
     ret z
@@ -1679,6 +1769,75 @@ _nf_next:
     ret
 _nf_slow:
     ld CAR_FORM(ix), #-FORM_STEP
+    ret
+
+;; Out: A = next random number. Modified: F
+rand_next:
+    push bc
+    ld a, (rand)
+    ld b, #RAND_STEPS
+_rn_step:
+    add a, a
+    jr nc, _rn_next
+    xor #RAND_TAPS
+_rn_next:
+    djnz _rn_step
+    ld (rand), a
+    pop bc
+    ret
+
+;; Put new tyres of compound A on the car of IX. Modified: AF,DE,HL
+tyre_set:
+    ld CAR_TYRE(ix), a
+    ld hl, #tyre_grip
+    call table_get
+    ld CAR_GRIP(ix), a
+    xor a
+    ld CAR_WEAR(ix), a
+    ld CAR_WEAR+1(ix), a
+    ret
+
+;; Wear the tyres of the car of IX, in the arc of a corner: every 256 units cost one
+;; sixteenth of a step of grip. Modified: AF,B,DE,HL
+tyre_wear:
+    ld a, CAR_TYRE(ix)
+    ld hl, #tyre_rate
+    call table_get
+    add a, CAR_HARD(ix)
+    ld e, a
+    ld d, #0
+    ld l, CAR_WEAR(ix)
+    ld h, CAR_WEAR+1(ix)
+    add hl, de
+    ld a, h
+    cp #TYRE_LIFE
+    jr c, _tw_store
+    ld hl, #(TYRE_LIFE * 256)
+_tw_store:
+    ld CAR_WEAR(ix), l
+    ld CAR_WEAR+1(ix), h
+    ld b, h
+    ld a, CAR_TYRE(ix)
+    ld hl, #tyre_grip
+    call table_get
+    sub b
+    ld CAR_GRIP(ix), a
+    ret
+
+;; In: A = waypoint. Out: A = top speed of the car of IX through its corner, by its tyres;
+;; they do not count in practice. Modified: F,DE,HL
+corner_limit:
+    ld hl, #corner_speed
+    call table_get
+    ld e, a
+    ld a, (race_laps)
+    cp #PRACTICE
+    ld a, e
+    ret z
+    add a, CAR_GRIP(ix)
+    cp #MIN_SPEED
+    ret nc
+    ld a, #MIN_SPEED
     ret
 
 ;; Lower pace, and limit when very close, to those of the cars ahead of IX.

@@ -44,10 +44,11 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "LAP", "PLACE"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "TYRE", "GRIP", "HARD", "LAP", "PLACE"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fuel = raw[CONST["CAR_FUEL"]] | raw[CONST["CAR_FUEL"] + 1] << 8
         self.slip = raw[CONST["CAR_SLIP"]]
+        self.wear = raw[CONST["CAR_WEAR"]] | raw[CONST["CAR_WEAR"] + 1] << 8
         self.fx = self.x * 256 + raw[CONST["CAR_X_FRAC"]]
         self.fy = self.y * 256 + raw[CONST["CAR_Y_FRAC"]]
 
@@ -1059,9 +1060,9 @@ class Push(unittest.TestCase):
                 return emu.read("push_mode", 1)[0]
             def boxes():
                 return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80 + 42, 34) for y in range(160, 171)]
-            table = emu.read("push_table", 9)
+            table = emu.read("push_table", 12)
             cls.burn = emu.read("burn_rate", 17)
-            cls.table = [[b - 256 if b > 127 else b for b in table[3 * k:3 * k + 3]] for k in range(3)]
+            cls.table = [[b - 256 if b > 127 else b for b in table[4 * k:4 * k + 4]] for k in range(3)]
             cls.before = (mode(), cars()[0])
             press(emu, 5, 0x7F, 6)
             cls.start = emu.save()
@@ -1131,8 +1132,8 @@ class Push(unittest.TestCase):
                     break
 
     def check(self, mode, car):
-        speed, burn, lift = self.table[mode]
-        self.assertEqual((car.push, car.burn, car.lift), (speed & 0xFF, burn & 0xFF, lift))
+        speed, burn, lift, hard = self.table[mode]
+        self.assertEqual((car.push, car.burn, car.lift, car.hard), (speed & 0xFF, burn & 0xFF, lift, hard & 0xFF))
 
     def test_starts_in_normal(self):
         self.assertEqual(self.before[0], CONST["PUSH_NORM"])
@@ -1203,6 +1204,179 @@ class Push(unittest.TestCase):
         self.assertIsNotNone(self.reset)
         self.assertEqual(self.reset[0], CONST["PUSH_NORM"])
         self.check(*self.reset)
+
+
+def signed(byte):
+    return byte - 256 if byte > 127 else byte
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Tyres(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        up, down, right = (0, 0xFE), (0, 0xFB), (0, 0xFD)
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            emu.run(60)
+            address = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)",
+                                    (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def panel(x, w, y, h):
+                return [bytes(emu.read(0xC000 + (k & 7) * 0x800 + (k >> 3) * 80 + x, w)) for k in range(y, y + h)]
+            cls.grip = [signed(b) for b in emu.read("tyre_grip", 3)]
+            cls.rate = list(emu.read("tyre_rate", 3))
+            cls.speeds = list(emu.read("corner_speed", WAYPOINTS))
+            cls.choices = []
+            for row, mask in (None, None), down, down, up, up, up, (9, 0xFE), (9, 0xFD):
+                if row is not None:
+                    press(emu, row, mask)
+                emu.run(40)
+                cls.choices.append((emu.read("tyre_choice", 1)[0], cars()[0], emu.read("waiting", 1)[0],
+                                    emu.read("circuit_number", 1)[0], panel(11, 2, 187, 9)))
+            waiting = emu.save()
+            cls.races, cls.seeds = {}, set()
+            for compound in range(3):
+                emu.restore(waiting)
+                while emu.read("tyre_choice", 1)[0] != compound:
+                    press(emu, *down)
+                    emu.run(20)
+                press(emu, 5, 0x7F, 6)
+                run = []
+                while len(run) < 3500:
+                    emu.run(1)
+                    run.append(cars())
+                emu.run(20)
+                cls.races[compound] = (run, (cars()[0], panel(15, 16, 189, 5)))
+            for delay in (0, 1, 2, 5):
+                emu.restore(waiting)
+                emu.run(delay)
+                press(emu, 5, 0x7F, 6)
+                emu.run(5)
+                cls.seeds.add(emu.read("rand", 1)[0])
+            emu.restore(waiting)                    # pushing wears more
+            press(emu, 5, 0x7F, 6)
+            press(emu, *right)
+            cls.hard = []
+            for _ in range(800):
+                emu.run(1)
+                cls.hard.append(cars())
+            emu.restore(waiting)                    # the cap, and an almost worn bar
+            press(emu, 5, 0x7F, 6)
+            emu.run(20)
+            emu.write(address + CONST["CAR_WEAR"] + 1, CONST["TYRE_LIFE"] - 1)
+            emu.write(address + CONST["CAR_WEAR"], 250)
+            emu.run(20)
+            cls.low = (cars()[0], panel(15, 16, 189, 5))
+            emu.run(700)
+            cls.worn = (cars()[0], panel(15, 16, 189, 5))
+            emu.restore(waiting)                    # practice: no tyres
+            press(emu, 5, 0x7F, 6)
+            emu.write("race_laps", CONST["PRACTICE"])
+            for c in range(CARS):
+                emu.write(address + c * SIZE + CONST["CAR_WEAR"] + 1, 15)
+            cls.practice = []
+            for _ in range(1500):
+                emu.run(1)
+                cls.practice.append(cars())
+            emu.restore(waiting)                    # new tyres for the next race
+            press(emu, 5, 0x7F, 6)
+            emu.write("race_laps", 1)
+            cls.draws = set()
+            for _ in range(6):
+                for _ in range(300):
+                    emu.run(10)
+                    if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"]:
+                        break
+                cls.fresh = cars()
+                cls.draws.update(c.tyre for c in cls.fresh[1:])
+                press(emu, 5, 0x7F, 6)
+                emu.write("race_laps", 1)
+
+    def test_up_and_down_choose_the_compound(self):
+        self.assertEqual([c[0] for c in self.choices], [1, 2, 0, 2, 1, 0, 2, 0])
+        for choice, car, waiting, circuit, _ in self.choices:
+            self.assertEqual((car.tyre, car.wear, signed(car.grip)), (choice, 0, self.grip[choice]))
+            self.assertEqual((waiting, circuit), (CONST["WAIT_PRESS"], 0), "the race has not started")
+        letters = {c[0]: c[4] for c in self.choices}
+        self.assertEqual(len(set(map(tuple, letters.values()))), 3)
+        for c in self.choices:
+            self.assertEqual(c[4], letters[c[0]], "leftovers of another letter")
+
+    def test_wear_frame_by_frame(self):
+        for compound, (run, _) in self.races.items():
+            worn = 0
+            for c in range(CARS):
+                t = [f[c] for f in run]
+                for n, (a, b) in enumerate(zip(t, t[1:])):
+                    top = CONST["TYRE_LIFE"] * 256
+                    if b.turn:
+                        want = min(top, a.wear + self.rate[b.tyre] + signed(b.hard))
+                        self.assertEqual(b.wear, want, f"car {c} frame {n}")
+                        worn += 1
+                    else:                           # the last frame of the arc may wear too
+                        self.assertIn(b.wear - a.wear, (0, self.rate[b.tyre] + signed(b.hard)), f"car {c} frame {n}")
+                    if b.wear != a.wear:
+                        self.assertEqual(signed(b.grip), self.grip[b.tyre] - (b.wear >> 8), f"car {c} frame {n}")
+            self.assertGreater(worn, 1000)
+
+    def test_worn_tyres_take_corners_slower(self):
+        for compound, (run, _) in self.races.items():
+            for c in range(CARS):
+                t = [f[c] for f in run]
+                for n, (a, b) in enumerate(zip(t, t[1:])):
+                    if a.wp != b.wp:
+                        limit = max(CONST["MIN_SPEED"], self.speeds[a.wp] + signed(a.grip))
+                        self.assertLessEqual(b.speed, limit, f"car {c} frame {n}")
+            entry = [b[c].speed for a, b in zip(run, run[1:]) for c in range(CARS) if (a[c].wp, b[c].wp) == (1, 2)]
+            first, last = max(entry[:8]), max(entry[-8:])       # two laps of all, in a slow corner
+            self.assertGreater(first, last, compound)
+
+    def test_compounds_trade_grip_for_life(self):
+        self.assertEqual(self.grip, sorted(self.grip, reverse=True))
+        self.assertEqual(self.rate, sorted(self.rate, reverse=True))
+        final = {k: run[-1][0].wear for k, (run, _) in self.races.items()}
+        self.assertTrue(final[0] > final[1] > final[2], final)
+        # The fastest corner of any circuit with the best tyres stays in the turn_dist entry of 5 steps.
+        fastest = max(v for c in CIRCUITS for v in c.speeds) * CONST["SPEED_STEP"] + max(self.grip)
+        self.assertLessEqual((fastest + CONST["SPEED_STEP"] // 2) // CONST["SPEED_STEP"], 5)
+
+    def test_pushing_wears_more(self):
+        steps = {b[0].wear - a[0].wear for a, b in zip(self.hard[20:], self.hard[21:])}
+        compound = self.hard[-1][0].tyre
+        self.assertEqual(steps, {0, self.rate[compound] + 1})
+        self.assertEqual({b[1].wear - a[1].wear for a, b in zip(self.hard, self.hard[1:])},
+                         {0, self.rate[self.hard[-1][1].tyre]}, "the rivals do not")
+
+    def test_wear_has_an_end(self):
+        car, _ = self.worn
+        self.assertEqual(car.wear, CONST["TYRE_LIFE"] * 256)
+        self.assertEqual(signed(car.grip), self.grip[car.tyre] - CONST["TYRE_LIFE"])
+
+    def test_panel_shows_the_wear(self):
+        scenes = [scene for _, scene in self.races.values()] + [self.low, self.worn]
+        self.assertGreater(len({car.wear >> 8 for car, _ in scenes}), 2)
+        for car, bar in scenes:
+            level = CONST["TYRE_LIFE"] - (car.wear >> 8)
+            on = CONST["TYRE_BYTE"] if level > 1 else CONST["FUEL_LOW_BYTE"]
+            for row in bar:
+                self.assertEqual(list(row), [on] * level + [CONST["FUEL_EMPTY_BYTE"]] * (16 - level))
+
+    def test_practice_does_not_count_the_tyres(self):
+        seen = max(b[c].speed for a, b in zip(self.practice, self.practice[1:]) for c in range(CARS)
+                   if a[c].wp == 6 and b[c].wp == 7)
+        self.assertEqual(seen, self.speeds[6])
+
+    def test_new_race_new_tyres(self):
+        for c in self.fresh:
+            self.assertEqual((c.wear, signed(c.grip)), (0, self.grip[c.tyre]))
+        self.assertGreaterEqual(len(self.draws), 2, "the rivals draw theirs")
+
+    def test_the_moment_of_the_start_changes_the_race(self):
+        self.assertGreater(len(self.seeds), 2)
+        self.assertNotIn(0, self.seeds)
 
 
 for _number, _circuit in enumerate(CIRCUITS[1:], 1):
