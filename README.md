@@ -7,7 +7,11 @@ vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuit
 En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `main.s`):
 más punta y más consumo, o levantar antes y gastar menos. Antes de salir, arriba y abajo eligen neumático
 (`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`). Se desgastan en las curvas, más con `PUSH`, y cada
-256 unidades restan un dieciseisavo a la velocidad de curva. Los rivales sortean el suyo. El box aún no hace nada.
+256 unidades restan un dieciseisavo a la velocidad de curva. Los rivales sortean el suyo.
+Box: en carrera, abajo lo pide o lo anula y arriba elige las gomas que te pondrán. Se entra desde el carril derecho de la
+recta de meta (el coche va solo hacia él), hay un garaje por equipo y al salir se cede el paso. Parar es obligatorio: quien
+no para se clasifica detrás de los que sí. Se cierra cuando el líder empieza la última vuelta. Los estados están en
+`pit_drive`.
 El coche rojo, el del jugador, sale último. Las velocidades van en dieciseisavos de paso (`SPEED_STEP`), para que una
 mejora pueda valer un 3 o un 6 %: forma y rebufo son `FORM_STEP` y `SLIP_GAIN`.
 

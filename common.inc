@@ -87,6 +87,8 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y
 .globl circuits, circuits_count, wp_count, line_x, lane_length, fuel_start, circuit_number
 .globl cpct_isKeyPressed_asm
+.globl pit_x, pit_end, pit_places
+.globl fwk_text_draw_small_u8
 .globl tyre_choice, tyre_grip, tyre_rate, rand
 .globl push_mode, push_table
 .globl waiting, cpct_isAnyKeyPressed_asm
@@ -168,7 +170,13 @@ CAR_TYRE = 37                    ;; TYRE_S, TYRE_M or TYRE_H
 CAR_WEAR = 38                    ;; 16 bits, up to TYRE_LIFE * 256
 CAR_GRIP = 40                    ;; added to the speed of the corners, signed
 CAR_HARD = 41                    ;; added to the wear in a frame, signed: the push of the player
-CAR_SIZE = 42
+CAR_BOX = 42                     ;; 1 when it asks for the pit
+CAR_PIT = 43                     ;; state in the pit, 0 on the track
+CAR_NEXT = 44                    ;; tyres of its next stop
+CAR_STOPS = 45
+CAR_TIMER = 46                   ;; frames left of the stop
+CAR_PIT_LAP = 47                 ;; a rival stops from this lap on
+CAR_SIZE = 48
 CAR_COUNT = 4
 CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
 
@@ -178,10 +186,11 @@ CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
     .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
     .dw 0, 0
     .db DIST_MAX, 0, 0, 0, 0, team, TYRE_M, 0, 0, 0, 0
+    .db 0, 0, 0, 0, 0, 0
 .endm
 
 WP_MAX = 16                      ;; waypoints a circuit can have
-CIRCUIT_SIZE = 12 + WP_MAX * 9
+CIRCUIT_SIZE = 18 + WP_MAX * 9
 LANE_RIGHT = 0                   ;; offsets of a lane in wp_x and wp_y
 LANE_STEP = WP_MAX
 LANE_LEFT = LANE_STEP * 2
@@ -256,6 +265,34 @@ PIT_LINE_H = 12
 LINE_SQUARE = 2                  ;; bit of y that changes square
 LINE_BYTE_0 = 0xAA               ;; pens 15 0 (white, black)
 LINE_BYTE_1 = 0x55               ;; pens 0 15
+ORDER_BOX = 2                    ;; of push_key
+ORDER_NEXT = 3
+LAPS_MAX = 15                    ;; the HUD keys pack the lap in 6 bits
+;; The pit, on the inside of the straight of the line. A car goes in and out by the ends of
+;; its wall, drives at PIT_SPEED along the lane and stops in its garage, above it.
+PIT_IN = 1                       ;; states
+PIT_LANE = 2
+PIT_UP = 3
+PIT_STOP = 4
+PIT_DOWN = 5
+PIT_OUT = 6
+PIT_MERGE = 7
+PIT_SPEED = 32
+PIT_TIME = 60                    ;; frames of a stop
+PIT_FIRST = 4                    ;; first lap a rival may stop on
+PIT_LANE_Y = 110
+PIT_GARAGE_Y = 99
+PIT_AWAY_Y = 102                 ;; above it a car is in its garage, clear of the lane
+PIT_OFF_Y = 118                  ;; above it a car that goes in is off the right lane
+PIT_NEAR = 3                     ;; bytes between cars in the lane
+PIT_GAP = 10                     ;; a car that near the entry stops another from going in
+RIGHT_LANE_Y = 126
+MERGE_AHEAD = 8                  ;; bytes free ahead and behind to come out
+MERGE_BEHIND = 22
+DIR_N = 0
+DIR_S = 8
+DIR_SW = 10
+DIR_NW = 14
 WAIT_RELEASE = 2
 KEY_RIGHT = 0x0200               ;; Key_CursorRight, Key_CursorLeft, Joy0_Right and Joy0_Left of
 KEY_LEFT = 0x0101                ;; CPCtelera
@@ -285,7 +322,9 @@ RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side c
 ;; HUD, on the grass inside the track: a title, and one cell per place with its
 ;; number, the colour of the car and its lap.
 HUD_TYRE = HUD_PUSH + PUSH_MODES ;; letter of the tyres, and their wear
-HUD_ITEMS = HUD_TYRE + 2         ;; the cells, the title and the fuel, push and tyres of the player
+HUD_BOX = HUD_TYRE + 2
+HUD_NEXT = HUD_TYRE + 3
+HUD_ITEMS = HUD_TYRE + 4         ;; the cells, the title and the fuel, push, tyres and pit of the player
 HUD_PUSH = CAR_COUNT + 2         ;; first item of the push modes
 HUD_PUSH_X = 42
 HUD_PUSH_Y = 160
@@ -298,6 +337,11 @@ TYRES = 3
 TYRE_LIFE = 16                   ;; sixteenths of grip a tyre can lose; bytes of its bar
 HUD_TYRE_X = 11
 HUD_TYRE_Y = 187
+HUD_BOX_X = 49
+HUD_BOX_Y = 173
+HUD_BOX_W = 8
+HUD_NEXT_X = 72
+HUD_NEXT_Y = 174
 HUD_WEAR_X = 15
 HUD_WEAR_Y = 189
 PUSH_SAVE = 0
@@ -312,11 +356,11 @@ HUD_FINISH = 0x7F                ;; title item when a car has finished
 HUD_X = 41
 HUD_CELL_Y = 187
 HUD_CELL_W = 10                  ;; hud_ptr depends on it, and hud_places (5 characters)
-HUD_SWATCH = 3                   ;; x inside the cell
-HUD_SWATCH_W = 3
+HUD_SWATCH = 2                   ;; x inside the cell
+HUD_SWATCH_W = 2
 HUD_SWATCH_H = 9
 HUD_LAP_Y = 189
-HUD_DIGIT_W = 2
+HUD_DIGIT_W = 2                  ;; two of them
 HUD_DIGIT_H = 5
 HUD_BAR_X = 11
 HUD_BAR_Y = 176

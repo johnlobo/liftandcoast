@@ -12,11 +12,11 @@ race_laps:: .db 0
 result_time:: .db 0              ;; frames left of the result, once all have finished
 rank_pos: .db 0                  ;; place compared with the next one in this frame
 hud_item: .db 0                  ;; item of the HUD checked in this frame
-hud_lap_text: .ascii "   LAP "
-hud_lap_digit: .ascii "1"
+hud_lap_text: .ascii "  LAP "
+hud_lap_digits: .ascii " 1"
     .ascii "/"
-hud_laps: .db 0
-    .asciz "   "
+hud_laps: .ascii " 9"
+    .asciz "  "
 hud_next: .dw hud_none           ;; next character of the title
 hud_next_x: .db 0
 hud_char: .db 0                  ;; string of one character
@@ -40,6 +40,9 @@ circuit_laps:    .db 0
 fuel_bar:        .db 0           ;; fuel / 256 of each byte of the bar
 wp_count::       .db 0
 line_x::         .db 0
+pit_x::          .db 0           ;; ends of the pit lane
+pit_end::        .db 0
+pit_places::     .ds CAR_COUNT   ;; x of the cars in their garages
 wp_x::           .ds WP_MAX * 3
 wp_y::           .ds WP_MAX * 3
 wp_dir::         .ds WP_MAX
@@ -80,6 +83,10 @@ burn_rate:: .db 0, 0, 1, 1, 2, 3, 5, 6, 8, 10, 13, 15, 18, 21, 25, 28, 32
 ;; straight, plus the mean delay, half the movement of a frame
 turn_dist:: .db 16, 16, 16, 16, 17, 17, 18, 19, 18
 
+box_texts: .asciz "NO "
+    .asciz "YES"
+    .asciz "OK "
+box_bytes: .db FUEL_EMPTY_BYTE, FUEL_LOW_BYTE, FUEL_BYTE
 push_names: .asciz "SAVE"
     .asciz "NORM"
     .asciz "PUSH"
@@ -165,8 +172,8 @@ circuit_load:
     ldir
     ld a, (circuit_laps)
     ld (race_laps), a
-    add a, #0x30                 ;; "0"
-    ld (hud_laps), a
+    ld hl, #hud_laps
+    call two_digits
     ld hl, #circuit_clear        ;; grass, then the track
     call boxes_draw
     call track_draw
@@ -254,8 +261,8 @@ _sk_released:
     ld (hl), #WAIT_PRESS
     ret
 
-;; Left and right change the push of the player, once per press.
-;; Modified: AF,BC,DE,HL
+;; Orders of the player in the race, once per press: left and right change the push, down
+;; asks for the pit or not, up chooses the tyres it will get. Modified: AF,BC,DE,HL
 push_key:
     ld de, #KEY_RIGHT
     ld hl, #JOY_RIGHT
@@ -267,6 +274,16 @@ push_key:
     call key_either
     ld c, #-1
     jr nz, _pk_pressed
+    ld de, #KEY_DOWN
+    ld hl, #JOY_DOWN
+    call key_either
+    ld c, #ORDER_BOX
+    jr nz, _pk_pressed
+    ld de, #KEY_UP
+    ld hl, #JOY_UP
+    call key_either
+    ld c, #ORDER_NEXT
+    jr nz, _pk_pressed
     xor a
     ld (push_held), a
     ret
@@ -276,10 +293,33 @@ _pk_pressed:
     or a
     ret nz
     inc (hl)
+    ld a, c
+    cp #ORDER_BOX
+    jr z, _pk_box
+    cp #ORDER_NEXT
+    jr z, _pk_next
     ld a, (push_mode)
     add a, c
     cp #PUSH_MODES               ;; -1 is out too
     ret nc
+    jr push_set
+_pk_box:
+    ld hl, #(cars + CAR_BOX)
+    ld a, (hl)
+    xor #1
+    ld (hl), a
+    ret
+_pk_next:
+    ld hl, #(cars + CAR_NEXT)
+    ld a, (hl)
+    inc a
+    cp #TYRES
+    jr c, _pk_store
+    xor a
+_pk_store:
+    ld (hl), a
+    ret
+
 ;; Set the push of the player, in A. Modified: AF,DE,HL
 push_set:
     ld (push_mode), a
@@ -357,6 +397,23 @@ _rr_car:
     ld a, #TYRE_M
 _rr_tyre:
     call tyre_set
+    ld CAR_NEXT(ix), #TYRE_H
+    ld a, CAR_AUTO(ix)
+    or a
+    jr z, _rr_planned
+    call rand_next               ;; lap of its stop: later on harder tyres
+    and #3
+    add a, CAR_TYRE(ix)
+    add a, #PIT_FIRST
+    ld CAR_PIT_LAP(ix), a
+    call rand_next
+    and #3
+    cp #TYRES
+    jr c, _rr_next
+    ld a, #TYRE_M
+_rr_next:
+    ld CAR_NEXT(ix), a
+_rr_planned:
     pop de
     add ix, de
     djnz _rr_car
@@ -421,7 +478,8 @@ lap_start:
     ld a, CAR_LAP(ix)
     dec a
     ret z                        ;; the first lap begins: nothing used yet
-    jr fuel_plan
+    call pit_plan
+    jp fuel_plan
 _ls_flag:
     ld hl, #finished
     inc (hl)
@@ -539,10 +597,16 @@ _ru_pair:
     call car_ix                  ;; IX = the next one
     pop hl
     ;; A finished car goes before the others, by its place
-    ld a, CAR_PLACE(ix)
+    push ix
+    push iy
+    pop ix
+    call final_place
+    pop ix
+    ld c, a                      ;; C = that of the car ahead in the order
+    call final_place
     or a
     ld b, a
-    ld a, CAR_PLACE(iy)
+    ld a, c
     jr z, _ru_racing
     or a
     jr z, _ru_swap
@@ -605,6 +669,18 @@ line_straight:
     cp CAR_WP(ix)
     ret
 
+;; Out: A = place of the car of IX at the end, 0 while it races: those that did not stop go
+;; behind the rest. Modified: F
+final_place:
+    ld a, CAR_PLACE(ix)
+    or a
+    ret z
+    inc CAR_STOPS(ix)
+    dec CAR_STOPS(ix)
+    ret nz
+    add a, #CAR_COUNT
+    ret
+
 ;; In: A = number of a car. Out: IX = its record. Modified: F,B,DE
 car_ix:
     ld ix, #cars
@@ -643,8 +719,7 @@ boxes_draw:
     pop hl
     jr boxes_draw
 
-;; Static part of the panel: solid boxes and texts of two tables. The pit does
-;; nothing yet.
+;; Static part of the panel: solid boxes and texts of two tables.
 ;; Modified: AF,BC,DE,HL,IX,IY
 panel_draw:
     call fwk_text_init
@@ -683,14 +758,12 @@ panel_boxes:
     PANEL_BOX 40, 158, 40, 1, PANEL_LINE
     PANEL_BOX 40, 160, 1, 39, PANEL_LINE
     PANEL_BOX 1, 161, 3, 9, TEAM_0
-    PANEL_BOX 49, 173, 8, 11, FUEL_LOW_BYTE      ;; BOX: YES
     .db PANEL_END
 panel_texts:
     PANEL_TEXT 1, 174, ^/"FUEL"/
     PANEL_TEXT 1, 187, ^/"TYRE"/
     PANEL_TEXT 42, 174, ^/"BOX"/
-    PANEL_TEXT 50, 174, ^/"YES"/
-    PANEL_TEXT 62, 174, ^/"TYRE H"/
+    PANEL_TEXT 62, 174, ^/"TYRE"/
     .db PANEL_END
 
 ;; Place numbers, and everything else of the HUD to be drawn. Modified: AF,BC,DE,HL,IX,IY
@@ -757,14 +830,14 @@ _hu_item:
     push hl
     ex de, hl
     xor a
-    ld bc, #(HUD_DIGIT_H * 256 + HUD_DIGIT_W)
+    ld bc, #(HUD_DIGIT_H * 256 + HUD_DIGIT_W * 2)
     call cpct_drawSolidBox_asm
     pop hl
     pop ix
     push hl
     call hud_lap
     pop hl
-    jp fwk_text_draw_small_digit
+    jp fwk_text_draw_small_u8
 
 ;; Box of one push mode: lit when it is the active one
 hud_push:
@@ -857,21 +930,30 @@ _hb_level:
 _hb_got:
     ld de, #(HUD_BAR_X * 256 + HUD_BAR_Y)
     ld hl, #(HUD_BAR_W * 256 + FUEL_BYTE)
-    jr bar_draw
+    jp bar_draw
 
 ;; Letter and wear of the tyres of the player
 hud_tyre:
     ld ix, #cars
+    cp #HUD_BOX
+    jr z, hud_box
+    cp #HUD_NEXT
+    jr z, hud_next_tyre
     cp #HUD_TYRE
     jr nz, _ht_bar
     ld a, CAR_TYRE(ix)
+    ld bc, #(HUD_TYRE_X * 256 + HUD_TYRE_Y)
+hud_letter:
+    push bc
     call hud_changed
+    pop bc
     ret z
     ld hl, #tyre_letters
     call table_get
     ld (hud_char), a
-    ld hl, #HUD_TYRE_Y
-    ld c, #HUD_TYRE_X
+    ld l, c
+    ld h, #0
+    ld c, b
     call fwk_video_get_ptr
     push hl
     ex de, hl
@@ -881,6 +963,49 @@ hud_tyre:
     pop hl
     ld iy, #hud_char
     jp fwk_text_draw
+
+hud_next_tyre:
+    ld a, CAR_NEXT(ix)
+    ld bc, #(HUD_NEXT_X * 256 + HUD_NEXT_Y)
+    jr hud_letter
+
+;; Whether the player asks for the pit, NO or YES, or has stopped already, OK
+hud_box:
+    ld a, CAR_BOX(ix)
+    or a
+    jr nz, _hx_value
+    ld a, CAR_STOPS(ix)
+    or a
+    jr z, _hx_value
+    ld a, #2
+_hx_value:
+    call hud_changed
+    ret z
+    ld c, a
+    ld hl, #box_bytes
+    call table_get
+    push bc
+    push af
+    ld hl, #HUD_BOX_Y
+    ld c, #HUD_BOX_X
+    call fwk_video_get_ptr
+    ex de, hl
+    pop af
+    ld bc, #(HUD_PUSH_H * 256 + HUD_BOX_W)
+    call cpct_drawSolidBox_asm
+    pop bc
+    ld a, c
+    add a, a
+    add a, a
+    ld e, a
+    ld d, #0
+    ld iy, #box_texts
+    add iy, de
+    ld hl, #(HUD_BOX_Y + 1)
+    ld c, #HUD_BOX_X + 1
+    call fwk_video_get_ptr
+    jp fwk_text_draw
+
 _ht_bar:
     ld a, #TYRE_LIFE
     sub CAR_WEAR+1(ix)
@@ -975,8 +1100,8 @@ _ht_lap:
     ld hl, (circuit_name)
     cp #HUD_NAME
     jr nc, _ht_start
-    add a, #0x30                 ;; "0"
-    ld (hud_lap_digit), a
+    ld hl, #hud_lap_digits
+    call two_digits
     ld hl, #hud_lap_text
 _ht_start:
     ld (hud_next), hl
@@ -1018,9 +1143,31 @@ hud_lap:
     jr nz, _hl_max
     inc a
 _hl_max:
-    cp #10
+    cp #LAPS_MAX
     ret c
-    ld a, #9
+    ld a, #LAPS_MAX
+    ret
+
+;; Write A, 0 to 99, at HL as two characters, the first a space if 0. Modified: AF,BC
+two_digits:
+    ld b, #0x30
+_2d_tens:
+    sub #10
+    jr c, _2d_units
+    inc b
+    jr _2d_tens
+_2d_units:
+    add a, #(10 + 0x30)
+    ld c, a
+    ld a, b
+    cp #0x30
+    jr nz, _2d_store
+    ld a, #0x20
+_2d_store:
+    ld (hl), a
+    inc hl
+    ld (hl), c
+    dec hl
     ret
 
 ;; In: A = new value of the current item. Out: Z when it is already drawn; it is noted
@@ -1181,8 +1328,8 @@ wipe:
     cp c
     ret nc                       ;; the box does not reach the column of the line
     ld a, h
-    cp #LINE_Y
-    ret c                        ;; the U is above it
+    cp #PIT_LINE_Y
+    ret c                        ;; the rest of the track is above it
 ;; Chequered line, 1 byte wide. In: H = y, B = height. Modified: AF,BC,DE,HL
 line_draw:
     ld a, (line_x)
@@ -1228,6 +1375,9 @@ car_ptr:
 ;; Steer the car of IX along its lane and set its speed (lift and coast).
 ;; Modified: AF,BC,DE,HL,IY
 car_drive:
+    ld a, CAR_PIT(ix)
+    or a
+    jp nz, pit_drive
     call stop_speed
     or a
     jr nz, _cd_drive
@@ -1237,6 +1387,12 @@ car_drive:
     ld CAR_DIR(ix), #DIR_WEST
     ret
 _cd_drive:
+    ld a, CAR_BOX(ix)
+    or a
+    call nz, pit_enter
+    ld a, CAR_PIT(ix)
+    or a
+    jp nz, pit_drive
     ld a, CAR_WP(ix)
     ld hl, #wp_dir
     call table_get
@@ -1571,6 +1727,341 @@ _cd_right:
     ld CAR_DIR(ix), a
     ret
 
+;; Out: carry set when the car of IY is in the pit, out of the way of the rest.
+;; Modified: AF
+in_pit:
+    ld a, CAR_PIT(iy)
+    or a
+    ret z
+    cp #PIT_MERGE
+    jr z, _ip_counts             ;; coming out
+    cp #PIT_IN
+    scf
+    ret nz
+    ld a, CAR_Y(iy)              ;; going in, until it leaves the lane
+    cp #PIT_OFF_Y
+    ret
+_ip_counts:
+    or a
+    ret
+
+;; The car of IX asks for the pit: go in when it is at the entry on the right lane, unless
+;; another car is in it or the leader is on the last lap. Modified: AF,BC,DE,HL,IY
+pit_enter:
+    call line_straight
+    ret nz
+    ld a, CAR_LANE(ix)
+    or CAR_SHIFT(ix)
+    or CAR_TURN(ix)
+    or CAR_PLACE(ix)
+    ret nz
+    ld a, (pit_end)
+    sub #3
+    cp CAR_X(ix)
+    ret nz
+    ld a, (finished)
+    or a
+    ret nz
+    ld iy, #cars
+    ld b, #CAR_COUNT
+    ld de, #CAR_SIZE
+_pe_car:
+    ld a, (race_laps)
+    cp CAR_LAP(iy)
+    ret z
+    ld a, CAR_PIT(iy)
+    dec a                        ;; PIT_IN or PIT_LANE near the entry
+    cp #PIT_LANE
+    jr nc, _pe_next
+    ld a, (pit_end)
+    sub #PIT_GAP
+    cp CAR_X(iy)
+    ret c
+_pe_next:
+    add iy, de
+    djnz _pe_car
+    ld CAR_PIT(ix), #PIT_IN
+    ret
+
+;; Drive the car of IX through the pit by its state. Modified: AF,BC,DE,HL,IY
+pit_drive:
+    ld a, CAR_X(ix)              ;; as car_along does on the straight of the line
+    ld b, a
+    add a, a
+    add a, b
+    ld CAR_ALONG(ix), a
+    ld CAR_SHIFT(ix), #0
+    ld a, (finished)             ;; the flag has fallen: beyond the line its race ends here,
+    or a                         ;; wherever it is, as it may be behind one that waits
+    jr z, _pi_state
+    ld a, CAR_PIT(ix)
+    cp #PIT_MERGE
+    jr z, _pi_state
+    ld a, CAR_PLACE(ix)
+    or a
+    jr nz, _pi_state
+    ld a, (line_x)
+    cp CAR_X(ix)
+    call nc, _ls_flag
+_pi_state:
+    ld a, CAR_PIT(ix)
+    dec a
+    jr z, _pi_in
+    dec a
+    jr z, _pi_lane
+    dec a
+    jp z, _pi_up
+    dec a
+    jp z, _pi_stop
+    dec a
+    jp z, _pi_down
+    dec a
+    jp z, _pi_out
+    ;; PIT_MERGE: to the left, then down to the right lane
+    ld CAR_SHIFT(ix), #1
+    ld a, CAR_Y(ix)
+    cp #PIT_LANE_Y
+    jr nz, _pi_diagonal
+    ld a, (pit_x)
+    add a, #5
+    cp CAR_X(ix)
+    ld c, #DIR_WEST
+    jp c, _pi_go
+_pi_diagonal:
+    ld a, CAR_Y(ix)
+    cp #RIGHT_LANE_Y
+    ld c, #DIR_SW
+    jp c, _pi_go
+    ld CAR_Y(ix), #RIGHT_LANE_Y  ;; on the right lane again
+    ld CAR_Y_FRAC(ix), #0x80
+    ld CAR_DIR(ix), #DIR_WEST
+    xor a
+    ld CAR_PIT(ix), a
+    ld CAR_SHIFT(ix), a
+    ld CAR_FROM(ix), a
+    jp car_drive
+
+_pi_in:
+    ld a, CAR_Y(ix)
+    cp #(PIT_LANE_Y + 1)
+    jr c, _pi_arrived
+    ld a, CAR_SPEED(ix)          ;; braking to the limit of the pit
+    sub #SPEED_STEP
+    jr c, _pi_slow
+    cp #PIT_SPEED
+    jr nc, _pi_brake
+_pi_slow:
+    ld a, #PIT_SPEED
+_pi_brake:
+    ld c, #DIR_NW
+    jp _pi_speed
+_pi_arrived:
+    ld CAR_Y(ix), #PIT_LANE_Y
+    ld CAR_Y_FRAC(ix), #0x80
+    ld CAR_PIT(ix), #PIT_LANE
+_pi_lane:
+    call pit_place
+    cp CAR_X(ix)
+    jr nc, _pi_there
+    call pit_blocked
+    jp c, _pi_wait
+    ld c, #DIR_WEST
+    jp _pi_go
+_pi_there:
+    ld CAR_PIT(ix), #PIT_UP
+_pi_up:
+    ld a, #PIT_GARAGE_Y
+    cp CAR_Y(ix)
+    ld c, #DIR_N
+    jp c, _pi_go
+    ld CAR_PIT(ix), #PIT_STOP
+    ld CAR_TIMER(ix), #PIT_TIME
+_pi_stop:
+    ld a, CAR_TIMER(ix)
+    or a
+    jr z, _pi_ready
+    dec CAR_TIMER(ix)
+    jp nz, _pi_wait
+    ld a, CAR_NEXT(ix)
+    call tyre_set
+    inc CAR_STOPS(ix)
+    ld CAR_BOX(ix), #0
+_pi_ready:
+    call pit_lane_clear
+    jp c, _pi_wait
+    ld CAR_PIT(ix), #PIT_DOWN
+_pi_down:
+    ld a, CAR_Y(ix)
+    cp #PIT_LANE_Y
+    ld c, #DIR_S
+    jp c, _pi_go
+    ld CAR_Y(ix), #PIT_LANE_Y
+    ld CAR_Y_FRAC(ix), #0x80
+    ld CAR_PIT(ix), #PIT_OUT
+_pi_out:
+    ld a, (pit_x)
+    add a, #6
+    cp CAR_X(ix)
+    jr nc, _pi_exit
+    call pit_blocked
+    jp c, _pi_wait
+    ld c, #DIR_WEST
+    jp _pi_go
+_pi_exit:
+    ld a, (finished)             ;; the race is over: it stays here
+    or a
+    jr nz, _pi_wait
+_pi_merge:
+    call merge_clear
+    jr c, _pi_wait
+    ld CAR_PIT(ix), #PIT_MERGE
+    ld c, #DIR_WEST
+_pi_go:
+    ld a, #PIT_SPEED
+_pi_speed:
+    ld CAR_DIR(ix), c
+    ld CAR_SPEED(ix), a
+    rrca
+    rrca
+    rrca
+    rrca
+    and #0x0F
+    ld CAR_STEPS(ix), a
+    ret
+_pi_wait:
+    xor a
+    ld CAR_SPEED(ix), a
+    ld CAR_STEPS(ix), a
+    ld CAR_DIR(ix), #DIR_WEST
+    ret
+
+;; Out: A = x of the garage of the car of IX. Modified: F,DE,HL
+pit_place:
+    push ix
+    pop hl
+    ld de, #cars
+    or a
+    sbc hl, de
+    ld de, #CAR_SIZE
+    ld a, #-1
+_pp_next:
+    inc a
+    or a
+    sbc hl, de
+    jr nc, _pp_next
+    ld hl, #pit_places
+    jp table_get
+
+;; Run over the cars in the lane of the pit. Out: carry set when one is ahead of that of IX
+;; by PIT_NEAR bytes or less. Modified: AF,BC,DE,IY
+pit_blocked:
+    ld c, #PIT_NEAR
+    ld d, #0
+    jr pit_scan
+;; Out: carry set when the lane is not clear in front of the garage of IX.
+pit_lane_clear:
+    ld c, #PIT_NEAR
+    ld d, #PIT_NEAR + 2
+;; In: C = bytes ahead (left), D = behind
+pit_scan:
+    ld iy, #cars
+    ld b, #CAR_COUNT
+_ps_car:
+    ld a, CAR_PIT(iy)
+    or a
+    jr z, _ps_next
+    ld a, CAR_Y(iy)              ;; in its garage it does not count, nor IX in its own
+    cp #PIT_AWAY_Y
+    jr c, _ps_next
+    push bc
+    push de
+    push ix
+    pop hl
+    push iy
+    pop de
+    or a
+    sbc hl, de
+    pop de
+    pop bc
+    jr z, _ps_next
+    ld a, CAR_X(ix)
+    sub CAR_X(iy)
+    jr c, _ps_behind
+    cp c
+    ret c
+    jr z, _ps_blocked
+    jr _ps_next
+_ps_behind:
+    neg
+    cp d
+    ret c
+_ps_next:
+    push de
+    ld de, #CAR_SIZE
+    add iy, de
+    pop de
+    djnz _ps_car
+    or a
+    ret
+_ps_blocked:
+    scf
+    ret
+
+;; Out: carry set when a car comes down the right lane, so that that of IX may not merge.
+;; Modified: AF,BC,DE,IY
+merge_clear:
+    ld iy, #cars
+    ld b, #CAR_COUNT
+    ld de, #CAR_SIZE
+_mc_car:
+    ld a, CAR_PIT(iy)
+    or a
+    jr z, _mc_racing
+    cp #PIT_MERGE
+    jr z, _mc_near
+    jr _mc_next
+_mc_racing:
+    ld a, (wp_count)
+    dec a
+    cp CAR_WP(iy)
+    jr nz, _mc_next
+    ld a, CAR_LANE(iy)
+    sub CAR_SHIFT(iy)            ;; 0, or it is changing lane
+    jr z, _mc_near
+    ld a, CAR_SHIFT(iy)
+    or a
+    jr z, _mc_next
+_mc_near:
+    ld a, CAR_X(iy)
+    add a, #MERGE_AHEAD
+    sub CAR_X(ix)
+    jr c, _mc_next
+    cp #(MERGE_AHEAD + MERGE_BEHIND)
+    ret c
+_mc_next:
+    add iy, de
+    djnz _mc_car
+    or a
+    ret
+
+;; The rivals ask for the pit on the lap they planned; nobody does in practice.
+;; Modified: AF
+pit_plan:
+    ld a, CAR_AUTO(ix)
+    or a
+    ret z
+    ld a, (race_laps)
+    cp #PRACTICE
+    ret z
+    ld a, CAR_STOPS(ix)
+    or a
+    ret nz
+    ld a, CAR_LAP(ix)
+    cp CAR_PIT_LAP(ix)
+    ret c
+    ld CAR_BOX(ix), #1
+    ret
+
 ;; Note how far along its straight the car of IX is, the same for every lane: lines on the
 ;; vertical ones and 3 a byte on the others, so as to fit in a byte; less is further.
 ;; Modified: AF,B
@@ -1621,6 +2112,9 @@ overtake:
     ret nz                       ;; still leaving the corner
     ld a, #RETURN_DIST
     ld (clear), a
+    ld a, CAR_BOX(ix)
+    or a
+    jr nz, _ov_pit
     ld a, (follows)
     or a
     jr z, _ov_return
@@ -1649,6 +2143,7 @@ _ov_return:
     ld a, CAR_SLIP(ix)
     or a
     ret nz
+_ov_pit:                         ;; the pit is on the right
     ld a, CAR_LANE(ix)
     sub #LANE_STEP
     ret c
@@ -1684,6 +2179,8 @@ _lt_car:
     or a
     sbc hl, de
     jr z, _lt_next               ;; itself
+    call in_pit
+    jr c, _lt_next
     ld a, CAR_SHIFT(iy)
     or a
     jr nz, _lt_near
@@ -1852,6 +2349,8 @@ traffic:
     ld b, #CAR_COUNT
 _tr_car:
     push bc
+    call in_pit
+    jp c, _tr_skip
     ld a, CAR_SPEED(iy)          ;; a parked car is out of the way: the next ones stop
     or a                         ;; behind it
     jr z, _tr_skip

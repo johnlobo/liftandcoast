@@ -13,8 +13,9 @@ circuits::
     .dw circuit_4
 
 circuit_0:
-    .dw circuit_0_boxes, circuit_0_corners, circuit_0_name, 21800
-    .db 9, 4, 8, 40
+    .dw circuit_0_boxes, circuit_0_corners, circuit_0_name, 29100
+    .db 12, 5, 8, 40
+    .db 20, 60, 29, 35, 42, 48
     .db 8, 19, 19, 59, 59, 70, 70, 8, 0, 0, 0, 0, 0, 0, 0, 0
     .db 5, 22, 22, 56, 56, 73, 73, 5, 0, 0, 0, 0, 0, 0, 0, 0
     .db 2, 25, 25, 53, 53, 76, 76, 2, 0, 0, 0, 0, 0, 0, 0, 0
@@ -37,10 +38,14 @@ circuit_0_boxes:
     PANEL_BOX 42, 124, 36, 32, ASPHALT_BYTE
     PANEL_BOX 24, 108, 32, 16, ASPHALT_BYTE
     PANEL_BOX 27, 120, 26, 4, GRASS_BYTE
-    PANEL_BOX 28, 106, 4, 2, TEAM_0
-    PANEL_BOX 34, 106, 4, 2, TEAM_1
-    PANEL_BOX 41, 106, 4, 2, TEAM_2
-    PANEL_BOX 47, 106, 4, 2, TEAM_3
+    PANEL_BOX 28, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 28, 96, 4, 2, TEAM_0
+    PANEL_BOX 34, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 34, 96, 4, 2, TEAM_1
+    PANEL_BOX 41, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 41, 96, 4, 2, TEAM_2
+    PANEL_BOX 47, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 47, 96, 4, 2, TEAM_3
     .db PANEL_END
 circuit_0_corners:
     CORNER_OUTER 2, 2, NW
@@ -65,8 +70,9 @@ circuit_0_corners:
 circuit_0_name: .asciz "     LA U    "
 
 circuit_1:
-    .dw circuit_1_boxes, circuit_1_corners, circuit_1_name, 19300
-    .db 9, 4, 10, 40
+    .dw circuit_1_boxes, circuit_1_corners, circuit_1_name, 25700
+    .db 12, 5, 10, 40
+    .db 20, 60, 29, 35, 42, 48
     .db 8, 19, 19, 42, 42, 53, 53, 70, 70, 8, 0, 0, 0, 0, 0, 0
     .db 5, 22, 22, 39, 39, 56, 56, 73, 73, 5, 0, 0, 0, 0, 0, 0
     .db 2, 25, 25, 36, 36, 59, 59, 76, 76, 2, 0, 0, 0, 0, 0, 0
@@ -90,10 +96,14 @@ circuit_1_boxes:
     PANEL_BOX 42, 124, 36, 32, ASPHALT_BYTE
     PANEL_BOX 24, 108, 32, 16, ASPHALT_BYTE
     PANEL_BOX 27, 120, 26, 4, GRASS_BYTE
-    PANEL_BOX 28, 106, 4, 2, TEAM_0
-    PANEL_BOX 34, 106, 4, 2, TEAM_1
-    PANEL_BOX 41, 106, 4, 2, TEAM_2
-    PANEL_BOX 47, 106, 4, 2, TEAM_3
+    PANEL_BOX 28, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 28, 96, 4, 2, TEAM_0
+    PANEL_BOX 34, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 34, 96, 4, 2, TEAM_1
+    PANEL_BOX 41, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 41, 96, 4, 2, TEAM_2
+    PANEL_BOX 47, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 47, 96, 4, 2, TEAM_3
     .db PANEL_END
 circuit_1_corners:
     CORNER_OUTER 2, 2, NW
@@ -122,8 +132,9 @@ circuit_1_corners:
 circuit_1_name: .asciz "  SERPIENTE  "
 
 circuit_2:
-    .dw circuit_2_boxes, circuit_2_corners, circuit_2_name, 22500
-    .db 9, 4, 4, 40
+    .dw circuit_2_boxes, circuit_2_corners, circuit_2_name, 30000
+    .db 12, 5, 4, 40
+    .db 20, 60, 29, 35, 42, 48
     .db 8, 70, 70, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .db 5, 73, 73, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .db 2, 76, 76, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -142,10 +153,14 @@ circuit_2_boxes:
     PANEL_BOX 42, 124, 36, 32, ASPHALT_BYTE
     PANEL_BOX 24, 108, 32, 16, ASPHALT_BYTE
     PANEL_BOX 27, 120, 26, 4, GRASS_BYTE
-    PANEL_BOX 28, 106, 4, 2, TEAM_0
-    PANEL_BOX 34, 106, 4, 2, TEAM_1
-    PANEL_BOX 41, 106, 4, 2, TEAM_2
-    PANEL_BOX 47, 106, 4, 2, TEAM_3
+    PANEL_BOX 28, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 28, 96, 4, 2, TEAM_0
+    PANEL_BOX 34, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 34, 96, 4, 2, TEAM_1
+    PANEL_BOX 41, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 41, 96, 4, 2, TEAM_2
+    PANEL_BOX 47, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 47, 96, 4, 2, TEAM_3
     .db PANEL_END
 circuit_2_corners:
     CORNER_OUTER 2, 2, NW
@@ -162,8 +177,9 @@ circuit_2_corners:
 circuit_2_name: .asciz "    OVALO    "
 
 circuit_3:
-    .dw circuit_3_boxes, circuit_3_corners, circuit_3_name, 19000
-    .db 9, 4, 10, 48
+    .dw circuit_3_boxes, circuit_3_corners, circuit_3_name, 25300
+    .db 12, 5, 10, 48
+    .db 31, 66, 39, 44, 50, 55
     .db 25, 8, 8, 36, 36, 59, 59, 70, 70, 25, 0, 0, 0, 0, 0, 0
     .db 22, 5, 5, 39, 39, 56, 56, 73, 73, 22, 0, 0, 0, 0, 0, 0
     .db 19, 2, 2, 42, 42, 53, 53, 76, 76, 19, 0, 0, 0, 0, 0, 0
@@ -188,10 +204,14 @@ circuit_3_boxes:
     PANEL_BOX 59, 124, 19, 32, ASPHALT_BYTE
     PANEL_BOX 35, 108, 27, 16, ASPHALT_BYTE
     PANEL_BOX 38, 120, 21, 4, GRASS_BYTE
-    PANEL_BOX 38, 106, 4, 2, TEAM_0
-    PANEL_BOX 43, 106, 4, 2, TEAM_1
-    PANEL_BOX 49, 106, 4, 2, TEAM_2
-    PANEL_BOX 54, 106, 4, 2, TEAM_3
+    PANEL_BOX 38, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 38, 96, 4, 2, TEAM_0
+    PANEL_BOX 43, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 43, 96, 4, 2, TEAM_1
+    PANEL_BOX 49, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 49, 96, 4, 2, TEAM_2
+    PANEL_BOX 54, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 54, 96, 4, 2, TEAM_3
     .db PANEL_END
 circuit_3_corners:
     CORNER_OUTER 27, 63, NE
@@ -220,8 +240,9 @@ circuit_3_corners:
 circuit_3_name: .asciz "    ZIGZAG   "
 
 circuit_4:
-    .dw circuit_4_boxes, circuit_4_corners, circuit_4_name, 18700
-    .db 9, 4, 10, 31
+    .dw circuit_4_boxes, circuit_4_corners, circuit_4_name, 24900
+    .db 12, 5, 10, 31
+    .db 14, 49, 22, 27, 33, 38
     .db 8, 19, 19, 42, 42, 70, 70, 53, 53, 8, 0, 0, 0, 0, 0, 0
     .db 5, 22, 22, 39, 39, 73, 73, 56, 56, 5, 0, 0, 0, 0, 0, 0
     .db 2, 25, 25, 36, 36, 76, 76, 59, 59, 2, 0, 0, 0, 0, 0, 0
@@ -246,10 +267,14 @@ circuit_4_boxes:
     PANEL_BOX 42, 124, 19, 32, ASPHALT_BYTE
     PANEL_BOX 18, 108, 27, 16, ASPHALT_BYTE
     PANEL_BOX 21, 120, 21, 4, GRASS_BYTE
-    PANEL_BOX 21, 106, 4, 2, TEAM_0
-    PANEL_BOX 26, 106, 4, 2, TEAM_1
-    PANEL_BOX 32, 106, 4, 2, TEAM_2
-    PANEL_BOX 37, 106, 4, 2, TEAM_3
+    PANEL_BOX 21, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 21, 96, 4, 2, TEAM_0
+    PANEL_BOX 26, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 26, 96, 4, 2, TEAM_1
+    PANEL_BOX 32, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 32, 96, 4, 2, TEAM_2
+    PANEL_BOX 37, 98, 4, 10, ASPHALT_BYTE
+    PANEL_BOX 37, 96, 4, 2, TEAM_3
     .db PANEL_END
 circuit_4_corners:
     CORNER_OUTER 2, 2, NW

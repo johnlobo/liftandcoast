@@ -24,15 +24,15 @@ STEP = {NORTH: (0, -1), EAST: (1, 0), SOUTH: (0, 1), WEST: (-1, 0)}
 # corner in steps (may have a fraction: n / 16), fuel of a race, laps
 CIRCUITS = [
     ("LA U", [(0, 2), (0, 0), (1, 0), (1, 1), (3, 1), (3, 0), (4, 0), (4, 2)],
-     [5, 4, 3, 2, 2, 3, 4, 5], 21800, 9),
+     [5, 4, 3, 2, 2, 3, 4, 5], 29100, 12),
     ("SERPIENTE", [(0, 2), (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (3, 0), (3, 1), (4, 1), (4, 2)],
-     [5, 4, 3, 2, 2, 3, 3, 2, 3, 4], 19300, 9),
+     [5, 4, 3, 2, 2, 3, 3, 2, 3, 4], 25700, 12),
     ("OVALO", [(0, 2), (0, 0), (4, 0), (4, 2)],
-     [5, 4, 5, 4], 22500, 9),
+     [5, 4, 5, 4], 30000, 12),
     ("ZIGZAG", [(1, 2), (1, 1), (0, 1), (0, 0), (2, 0), (2, 1), (3, 1), (3, 0), (4, 0), (4, 2)],
-     [3, 2, 2, 4, 3, 2, 2, 3, 4, 5], 19000, 9),
+     [3, 2, 2, 4, 3, 2, 2, 3, 4, 5], 25300, 12),
     ("HORQUILLAS", [(0, 2), (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (4, 0), (4, 1), (3, 1), (3, 2)],
-     [5, 4, 3, 2, 2, 4, 3, 2, 2, 4], 18700, 9),
+     [5, 4, 3, 2, 2, 4, 3, 2, 2, 4], 24900, 12),
 ]
 
 
@@ -60,7 +60,7 @@ class Circuit:
         n = len(nodes)
         assert n <= WP_MAX and len(speeds) == n, name
         assert all(2 <= v <= 5 for v in speeds), name       # MIN_SPEED, and turn_dist is tuned to 5
-        assert 1 <= laps <= 9, name                         # the HUD shows one digit
+        assert 1 <= laps <= 15, name                        # LAPS_MAX
         assert 0 < fuel < 65536 and len(name) <= 13, name
         self.dirs = [heading(nodes[i - 1], nodes[i]) for i in range(n)]
         assert self.dirs[-1] == WEST and nodes[-1][1] == nodes[-2][1] == len(ROWS) - 1, name
@@ -83,6 +83,7 @@ class Circuit:
         self.pit = min(PIT, free)
         self.pit_x = (left + WIDTH + right) // 2 - self.pit // 2
         self.line_x = self.pit_x + self.pit // 2
+        self.places = [self.pit_x + 7 + (2 * car + 1) * (self.pit - 14) // 8 - 1 for car in range(4)]
 
     def boxes(self):
         out = []
@@ -96,8 +97,9 @@ class Circuit:
         x, y = self.pit_x, ROWS[-1] - 16
         out.append((x + 4, y, self.pit - 8, 16, "ASPHALT_BYTE"))
         out.append((x + 7, y + 12, self.pit - 14, 4, "GRASS_BYTE"))
-        for car in range(4):                      # places of the pit
-            out.append((x + 7 + (2 * car + 1) * (self.pit - 14) // 8 - 2, y - 2, 4, 2, f"TEAM_{car}"))
+        for car, place in enumerate(self.places):     # garages, with the colour of the team
+            out.append((place - 1, y - 10, 4, 10, "ASPHALT_BYTE"))
+            out.append((place - 1, y - 12, 4, 2, f"TEAM_{car}"))
         return out
 
     def corners(self):
@@ -119,7 +121,8 @@ class Circuit:
             return "    .db " + ", ".join(map(str, values))
         high = (self.fuel + 255) // 256
         out = [f"circuit_{k}:", f"    .dw circuit_{k}_boxes, circuit_{k}_corners, circuit_{k}_name, {self.fuel}",
-               f"    .db {self.laps}, {-(-high // 24)}, {len(self.nodes)}, {self.line_x}"]
+               f"    .db {self.laps}, {-(-high // 24)}, {len(self.nodes)}, {self.line_x}",
+               f"    .db {self.pit_x}, {self.pit_x + self.pit}, " + ", ".join(map(str, self.places))]
         for axis in (0, 1):
             out += [table(p[axis] for p in self.wp[lane]) for lane in range(3)]
         out += [table(self.dirs), table(self.lengths), table(round(16 * v) for v in self.speeds)]

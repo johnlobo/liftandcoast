@@ -44,7 +44,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "TYRE", "GRIP", "HARD", "LAP", "PLACE"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "TYRE", "GRIP", "HARD", "BOX", "PIT", "NEXT", "STOPS", "TIMER", "PIT_LAP", "LAP", "PLACE"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fuel = raw[CONST["CAR_FUEL"]] | raw[CONST["CAR_FUEL"] + 1] << 8
         self.slip = raw[CONST["CAR_SLIP"]]
@@ -66,7 +66,7 @@ def body_pixels(emu):
     for y in range(shot["height"]):                 # nor the marks of the pit places
         if y < 35 + 158:
             row = rgba[y * shot["width"]:(y + 1) * shot["width"]].tolist()
-            marks = y in (35 + 106, 35 + 107)
+            marks = y in (35 + 96, 35 + 97)
             counts.update(row[:64 + 8 * 28] + row[64 + 8 * 52:] if marks else row)
     return counts, [counts[int.from_bytes(bytes(c) + b"\xff", "little")] for c in BODY_RGB]
 
@@ -269,6 +269,7 @@ class Circuit(unittest.TestCase):
             for lap, fuel, used, lift in ((5, 9000, 2000, 8), (5, 12000, 2000, 8), (5, 10100, 2000, 8), (8, 4000, 2500, 40),
                                           (5, 12000, 2000, 0), (9, 2500, 2400, 8)):
                 emu.restore(start)
+                emu.write("race_laps", 9)
                 poke(0, X=CONST["LINE_X"] + 1, Y=126, PREV_X=CONST["LINE_X"] + 1, PREV_Y=126, X_FRAC=0, WP=7, LANE=0, TURN=0,
                      DIR=12, DRAWN_DIR=12, LAP=lap - 1, PLACE=0, SPEED=4, LIFT=lift, AUTO=1)
                 for name, value in (("FUEL", fuel), ("LAP_FUEL", fuel + used)):
@@ -620,6 +621,9 @@ class Circuit(unittest.TestCase):
             t = [f[c] for f in self.fuel_race]
             for n, (a, b) in enumerate(zip(t, t[1:])):
                 used = a.fuel - b.fuel
+                if a.pit or b.pit:
+                    self.assertEqual(used, 0 if a.pit and b.pit else used, f"car {c} frame {n}: burns in the pit")
+                    continue
                 if b.place and not a.place:         # the frame in which it crosses the line
                     continue
                 if b.place:
@@ -826,7 +830,7 @@ class Circuit(unittest.TestCase):
         bad = []
         for y, row in enumerate(screen):
             for x in range(80):
-                if y >= 158 or y in (106, 107):
+                if y >= 158 or y in (96, 97):
                     continue                        # panel and marks of the pit places
                 left, right = self.ground[y][2 * x:2 * x + 2]
                 want = (ASPHALT & 0xAA if left else GRASS) | (ASPHALT & 0x55 if right else GRASS)
@@ -930,7 +934,7 @@ class OtherCircuit:
                         continue
                     new = self.circuit.dirs[t[n].wp]
                     done = next(k for k in range(n, n + 70) if t[k].dir == new)
-                    after = [s for s in t[done:done + 10] if s.lane == t[done].lane and s.wp == t[done].wp]
+                    after = [s for s in t[done:done + 10] if s.lane == t[done].lane and s.wp == t[done].wp and not s.pit]
                     self.assertTrue(all(s.dir == new for s in after), f"{tops} car {c} frame {n}")
 
     def test_every_frame_moves_the_racing_cars(self):
@@ -951,7 +955,7 @@ class OtherCircuit:
         for screen, cars in (self.grid, self.last, self.final):
             bad = []
             for y in range(158):
-                if y in (106, 107):                 # marks of the pit places
+                if y in (96, 97):                 # marks of the pit places
                     continue
                 for x in range(80):
                     left, right = self.ground[y][2 * x:2 * x + 2]
@@ -1312,6 +1316,8 @@ class Tyres(unittest.TestCase):
                 t = [f[c] for f in run]
                 for n, (a, b) in enumerate(zip(t, t[1:])):
                     top = CONST["TYRE_LIFE"] * 256
+                    if a.pit or b.pit:
+                        continue                    # new tyres in the pit
                     if b.turn:
                         want = min(top, a.wear + self.rate[b.tyre] + signed(b.hard))
                         self.assertEqual(b.wear, want, f"car {c} frame {n}")
@@ -1377,6 +1383,228 @@ class Tyres(unittest.TestCase):
     def test_the_moment_of_the_start_changes_the_race(self):
         self.assertGreater(len(self.seeds), 2)
         self.assertNotIn(0, self.seeds)
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Pit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        up, down = (0, 0xFE), (0, 0xFB)
+        cls.circuit = CIRCUITS[0]
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            emu.run(60)
+            noi = (PROJECT / "build/obj/liftandcoast.noi").read_text()
+            address = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)", noi, re.M)[1], 16)
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def poke(car, **fields):
+                for name, value in fields.items():
+                    emu.write(address + car * SIZE + CONST["CAR_" + name], value)
+            def panel(x, w, y, h):
+                return tuple(bytes(emu.read(0xC000 + (k & 7) * 0x800 + (k >> 3) * 80 + x, w)) for k in range(y, y + h))
+            cls.geometry = (emu.read("pit_x", 1)[0], emu.read("pit_end", 1)[0], list(emu.read("pit_places", CARS)))
+            press(emu, 5, 0x7F, 6)
+            start = emu.save()
+            cls.orders = []
+            for key in (None, down, down, down, up, up, up, up, (9, 0xFD), (9, 0xFE)):
+                if key:
+                    press(emu, *key)
+                emu.run(40)
+                car = cars()[0]
+                cls.orders.append((car.box, car.next, panel(49, 8, 173, 11), panel(72, 2, 174, 9)))
+            # The player stops in the first laps, alone: the rivals never do.
+            emu.restore(start)
+            for c in (1, 2, 3):
+                poke(c, PIT_LAP=99)
+            press(emu, *down)
+            cls.stop = []
+            while len(cls.stop) < 3000:
+                emu.run(1)
+                cls.stop.append(cars())
+                if cls.stop[-1][0].stops and not cls.stop[-1][0].pit:
+                    break
+            for _ in range(40):
+                emu.run(1)
+                cls.stop.append(cars())
+            cls.ok = panel(49, 8, 173, 11)
+            # All of them on the same lap.
+            emu.restore(start)
+            for c in range(CARS):
+                poke(c, BOX=1, AUTO=1, PIT_LAP=2)
+            cls.crowd = []
+            while len(cls.crowd) < 4000:
+                emu.run(1)
+                cls.crowd.append(cars())
+                if all(c.stops and not c.pit for c in cls.crowd[-1]):
+                    break
+            # Nobody goes in when the leader is on the last lap.
+            emu.restore(start)
+            emu.write("race_laps", 2)
+            for c in range(CARS):
+                poke(c, BOX=1)
+            cls.last = []
+            while len(cls.last) < 3000 and emu.read("finished", 1)[0] < CARS:
+                emu.run(1)
+                cls.last.append(cars())
+            # Coming out, one waits for a car that comes down the right lane.
+            emu.restore(start)
+            x = cls.geometry[0] + 6
+            for c in range(1, CARS):
+                poke(c, WP=1, X=10, Y=24, PREV_X=10, PREV_Y=24, DIR=4, DRAWN_DIR=4)
+            poke(0, PIT=CONST["PIT_OUT"], X=x, PREV_X=x, Y=110, PREV_Y=110, Y_FRAC=128, DIR=12, WP=7, LANE=0, LAP=2)
+            poke(1, X=x + 14, PREV_X=x + 14, Y=126, PREV_Y=126, DIR=12, DRAWN_DIR=12, WP=7, LANE=0, TURN=0, SPEED=64, LAP=2)
+            cls.merge = []
+            for _ in range(200):
+                emu.run(1)
+                cls.merge.append(cars())
+            # The flag falls while a car comes out: its race ends there.
+            emu.restore(start)
+            poke(0, PIT=CONST["PIT_OUT"], X=x + 2, PREV_X=x + 2, Y=110, PREV_Y=110, Y_FRAC=128, DIR=12, WP=7, LANE=0, LAP=2)
+            emu.write("finished", 1)
+            emu.run(60)
+            cls.flag = cars()[0]
+            # Traffic of the pit, with the other cars far away.
+            pit_x, pit_end, places = cls.geometry
+            def scene(frames, *which):
+                emu.restore(start)
+                for c in range(CARS):
+                    poke(c, WP=1, X=10 + 3 * c, Y=14, PREV_X=10 + 3 * c, PREV_Y=14, DIR=4, DRAWN_DIR=4, SPEED=32, MAX=32, LAP=2)
+                for car, fields in which:
+                    fields = dict(dict(WP=7, DIR=12, DRAWN_DIR=12, LANE=0, SHIFT=0, TURN=0, SLIP=0, X_FRAC=0, Y_FRAC=128), **fields)
+                    poke(car, PREV_X=fields["X"], PREV_Y=fields["Y"], **fields)
+                run = []
+                for _ in range(frames):
+                    emu.run(1)
+                    run.append(cars())
+                return run
+            stop, lane = CONST["PIT_STOP"], CONST["PIT_LANE"]
+            cls.blocked = scene(90, (0, dict(PIT=lane, X=52, Y=110)), (1, dict(PIT=stop, TIMER=200, X=40, Y=110)))
+            cls.waiting = scene(90, (0, dict(PIT=stop, TIMER=1, X=places[0], Y=99)),
+                                (1, dict(PIT=stop, TIMER=200, X=places[0] + 3, Y=110)))
+            emu.restore(start)                      # the flag falls with two of them on the way out
+            cls.queue = scene(0)
+            for c, x in ((0, pit_x + 8), (1, pit_x + 13)):
+                poke(c, WP=7, DIR=12, LANE=0, SHIFT=0, TURN=0, PIT=CONST["PIT_OUT"], X=x, PREV_X=x, Y=110, PREV_Y=110)
+            emu.write("finished", 1)
+            emu.run(200)
+            cls.queue = cars()
+            cls.passing = scene(4, (0, dict(PIT=stop, TIMER=200, X=45, Y=110)),
+                                (1, dict(X=48, Y=136, LANE=STRIDE, SPEED=64, MAX=64, FROM=250)))
+            cls.busy = scene(6, (0, dict(X=pit_end - 2, Y=126, BOX=1, SPEED=64, MAX=64)),
+                             (1, dict(PIT=lane, X=pit_end - 6, Y=110)))
+            cls.free = scene(8, (0, dict(X=pit_end - 2, Y=126, BOX=1, SPEED=64, MAX=64)))
+            cls.right = scene(12, (0, dict(X=55, Y=136, LANE=STRIDE, BOX=1, SLIP=200, SPEED=64, MAX=64, FROM=250)))
+            cls.stays = scene(12, (0, dict(X=55, Y=136, LANE=STRIDE, BOX=0, SLIP=200, SPEED=64, MAX=64, FROM=250)))
+            # Without a stop one ends behind those that stopped.
+            emu.restore(start)
+            emu.write("race_laps", 2)
+            poke(0, MAX=96)
+            for c in (1, 2, 3):
+                poke(c, STOPS=1, PIT_LAP=99)
+            for _ in range(300):
+                emu.run(10)
+                if emu.read("finished", 1)[0] == CARS:
+                    break
+            emu.run(40)
+            cls.penalty = (cars(), list(emu.read("order", CARS)))
+
+    def test_orders_of_the_player(self):
+        self.assertEqual([o[0] for o in self.orders], [0, 1, 0, 1, 1, 1, 1, 1, 0, 0])
+        self.assertEqual([o[1] for o in self.orders], [2, 2, 2, 2, 0, 1, 2, 0, 0, 1])
+        for a in self.orders:
+            for b in self.orders:
+                self.assertEqual(a[2] == b[2], a[0] == b[0], "NO or YES")
+                self.assertEqual(a[3] == b[3], a[1] == b[1], "letter of the next tyres")
+        self.assertNotIn(self.ok, [o[2] for o in self.orders])
+
+    def test_a_stop_step_by_step(self):
+        t = [f[0] for f in self.stop]
+        states = [b.pit for a, b in zip(t, t[1:]) if a.pit != b.pit]
+        self.assertEqual(states, [1, 2, 3, 4, 5, 6, 7, 0])
+        pit_x, pit_end, places = self.geometry
+        stopped = [s for s in t if s.pit == CONST["PIT_STOP"]]
+        self.assertEqual({(s.x, s.y >> 1) for s in stopped}, {(places[0], CONST["PIT_GARAGE_Y"] >> 1)})
+        self.assertAlmostEqual(len(stopped), CONST["PIT_TIME"], delta=2)
+        for a, b in zip(t, t[1:]):
+            if a.pit and b.pit:
+                self.assertEqual(a.fuel, b.fuel, "burns in the pit")
+                if b.pit > 1:
+                    self.assertLessEqual(b.speed, CONST["PIT_SPEED"])
+        out = t[-1]
+        self.assertEqual((out.stops, out.box, out.tyre, out.lane, out.shift), (1, 0, CONST["TYRE_H"], 0, 0))
+        self.assertLess(out.wear, 300)
+        inside = [s for s in t if s.pit]
+        self.assertEqual(inside[-1].lap, inside[0].lap + 1, "the line crosses the pit")
+        on = ground(self.circuit)
+        for s in t:
+            self.assertTrue(all(all(on[y][2 * s.x:2 * (s.x + W)]) for y in range(s.y, s.y + H)), (s.x, s.y, s.pit))
+
+    def test_four_stops_at_once(self):
+        self.assertTrue(all(c.stops == 1 for c in self.crowd[-1]), [c.stops for c in self.crowd[-1]])
+        self.assertGreaterEqual(max(sum(c.pit > 0 for c in f) for f in self.crowd), 2)
+        on, inside = ground(self.circuit), {}
+        for n, f in enumerate(self.crowd):
+            for i, a in enumerate(f):
+                if (a.x, a.y) not in inside:
+                    inside[a.x, a.y] = all(all(on[y][2 * a.x:2 * (a.x + W)]) for y in range(a.y, a.y + H))
+                self.assertTrue(inside[a.x, a.y], f"frame {n} car {i} at {a.x},{a.y} state {a.pit}")
+                for b in f[:i]:
+                    self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"frame {n} car {i}")
+
+    def test_the_pit_is_closed_on_the_last_lap(self):
+        self.assertTrue(all(c.place for c in self.last[-1]))
+        for f in self.last:
+            if max(c.lap for c in f) == 2:
+                self.assertTrue(all(b.pit or not a.pit for a, b in zip(f, f)))
+        late = [(a, b) for a, b in zip(self.last, self.last[1:]) if max(c.lap for c in a) >= 2]
+        self.assertTrue(late)
+        for a, b in late:
+            for p, q in zip(a, b):
+                self.assertFalse(q.pit and not p.pit, "goes in on the last lap")
+
+    def test_coming_out_yields(self):
+        waited = [f for f in self.merge if f[0].pit == CONST["PIT_OUT"] and f[0].speed == 0]
+        self.assertGreater(len(waited), 5)
+        self.assertTrue(any(not f[0].pit for f in self.merge), "and comes out in the end")
+        for n, f in enumerate(self.merge):
+            a, b = f[0], f[1]
+            self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"frame {n}")
+        go = next(f for f in self.merge if f[0].pit == CONST["PIT_MERGE"])
+        self.assertTrue(go[1].x < go[0].x - 4 or go[1].wp != 7, "the other has passed")
+
+    def test_the_flag_reaches_the_queue_of_the_pit(self):
+        self.assertTrue(self.queue[0].place and self.queue[1].place, "the race would never end")
+
+    def test_traffic_in_the_pit(self):
+        for f in self.blocked:
+            self.assertGreaterEqual(f[0].x - f[1].x, CONST["PIT_NEAR"], "runs into the car ahead")
+        self.assertEqual(self.blocked[-1][0].speed, 0)
+        self.assertEqual({f[0].pit for f in self.waiting[5:]}, {CONST["PIT_STOP"]}, "leaves its garage into another")
+        self.assertIn(0, {f[1].lane for f in self.passing}, "a car in the pit is not in the right lane")
+        self.assertEqual({f[0].pit for f in self.busy}, {0}, "goes in too near another")
+        self.assertTrue(any(f[0].pit for f in self.free))
+
+    def test_it_goes_to_the_right_lane_for_the_pit(self):
+        self.assertEqual(self.right[-1][0].lane, 0)
+        self.assertEqual(self.stays[-1][0].lane, STRIDE, "with the slipstream it would stay")
+
+    def test_the_flag_in_the_pit(self):
+        self.assertGreater(self.flag.place, 1)
+        self.assertEqual(self.flag.speed, 0)
+
+    def test_no_stop_goes_behind(self):
+        cars, order = self.penalty
+        self.assertEqual(cars[0].stops, 0)
+        self.assertEqual(order[-1], 0)
+        self.assertEqual([cars[c].place for c in order[:3]], sorted(cars[c].place for c in order[:3]))
+        self.assertLess(cars[0].place, 4, "it crossed the line ahead of some of them")
+
+    def test_geometry_is_that_of_the_generator(self):
+        c = self.circuit
+        self.assertEqual(self.geometry, (c.pit_x, c.pit_x + c.pit, c.places))
 
 
 for _number, _circuit in enumerate(CIRCUITS[1:], 1):
