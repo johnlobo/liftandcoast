@@ -21,6 +21,8 @@ hud_next: .dw hud_none           ;; next character of the title
 hud_next_x: .db 0
 hud_char: .db 0                  ;; string of one character
 hud_none: .db 0
+push_mode:: .db 0                ;; order of the player: PUSH_SAVE, PUSH_NORM, PUSH_PUSH
+push_held: .db 0                 ;; 1 while its key is still down
 hud_cell: .db 0                  ;; cell of the item being drawn
 hud_drawn:: .ds HUD_ITEMS        ;; what each one shows, HUD_NONE when nothing
 
@@ -77,6 +79,13 @@ burn_rate:: .db 0, 0, 1, 1, 2, 3, 5, 6, 8, 10, 13, 15, 18, 21, 25, 28, 32
 ;; straight, plus the mean delay, half the movement of a frame
 turn_dist:: .db 16, 16, 16, 16, 17, 17, 18, 19, 18
 
+push_names: .asciz "SAVE"
+    .asciz "NORM"
+    .asciz "PUSH"
+;; Top speed, fuel burned in a frame on the throttle and lines it lifts, by push mode
+push_table:: .db -4, -1, 32
+    .db 0, 0, 12
+    .db 12, 2, 0
 hud_places: .asciz "1    2    3    4"
 hud_finish: .asciz "   FINISH    "
 hud_press:  .asciz "PRESS ANY KEY"
@@ -118,6 +127,7 @@ loop:
     call start_key
     jr loop
 race_frame:
+    call push_key
     ld hl, #car_drive
     call cars_each
     ld hl, #car_move
@@ -207,6 +217,52 @@ _sk_released:
     ld (hl), #WAIT_PRESS
     ret
 
+;; Left and right change the push of the player, once per press.
+;; Modified: AF,BC,DE,HL
+push_key:
+    ld de, #KEY_RIGHT
+    ld hl, #JOY_RIGHT
+    call key_either
+    ld c, #1
+    jr nz, _pk_pressed
+    ld de, #KEY_LEFT
+    ld hl, #JOY_LEFT
+    call key_either
+    ld c, #-1
+    jr nz, _pk_pressed
+    xor a
+    ld (push_held), a
+    ret
+_pk_pressed:
+    ld hl, #push_held
+    ld a, (hl)
+    or a
+    ret nz
+    inc (hl)
+    ld a, (push_mode)
+    add a, c
+    cp #PUSH_MODES               ;; -1 is out too
+    ret nc
+;; Set the push of the player, in A. Modified: AF,DE,HL
+push_set:
+    ld (push_mode), a
+    ld e, a
+    add a, a
+    add a, e
+    ld e, a
+    ld d, #0
+    ld hl, #push_table
+    add hl, de
+    ld a, (hl)
+    ld (cars + CAR_PUSH), a
+    inc hl
+    ld a, (hl)
+    ld (cars + CAR_BURN), a
+    inc hl
+    ld a, (hl)
+    ld (cars + CAR_LIFT), a
+    ret
+
 ;; In: DE, HL = keys. Out: NZ when one of them is pressed. Modified: AF,BC,DE,HL
 key_either:
     push de
@@ -225,7 +281,7 @@ car_line:
     ret c                        ;; not there yet
     cp CAR_PREV_X(ix)
     ret nc                       ;; already past it
-    jr lap_start
+    jp lap_start
 
 ;; Put the cars back on the grid and wait for a key. Modified: AF,BC,DE,HL
 race_reset:
@@ -254,6 +310,9 @@ _rr_car:
     xor a
     ld (finished), a
     ld (result_time), a
+    ld (push_held), a
+    ld a, #PUSH_NORM
+    call push_set
     ld a, #WAIT_RELEASE
     ld (waiting), a
     xor a
@@ -320,6 +379,9 @@ _ls_flag:
 ;; Once a lap: lift earlier if the fuel does not last the race at the pace of the last
 ;; lap, and later if there is some to spare. Modified: AF,BC,DE,HL
 fuel_plan:
+    ld a, CAR_AUTO(ix)
+    or a
+    ret z                        ;; the player decides
     ld l, CAR_LAP_FUEL(ix)
     ld h, CAR_LAP_FUEL+1(ix)
     ld e, CAR_FUEL(ix)
@@ -370,6 +432,8 @@ burn:
     ld a, CAR_SPEED(ix)
     jr z, _bu_rate
     sub #SLIP_GAIN               ;; the slipstream gives its extra speed for free
+    jr nc, _bu_rate
+    xor a
 _bu_rate:
     rrca
     rrca
@@ -378,6 +442,10 @@ _bu_rate:
     ld hl, #burn_rate
     call table_get
     add a, b
+    add a, CAR_BURN(ix)
+    jp p, _bu_amount             ;; saving when it burns nothing
+    xor a
+_bu_amount:
     ld e, a
     ld d, #0
     ld l, CAR_FUEL(ix)
@@ -522,8 +590,8 @@ boxes_draw:
     pop hl
     jr boxes_draw
 
-;; Static part of the panel: solid boxes and texts of two tables. The orders of the
-;; player and the tyres do nothing yet.
+;; Static part of the panel: solid boxes and texts of two tables. The pit and
+;; the tyres do nothing yet.
 ;; Modified: AF,BC,DE,HL,IX,IY
 panel_draw:
     call fwk_text_init
@@ -564,19 +632,11 @@ panel_boxes:
     PANEL_BOX 1, 161, 3, 9, TEAM_0
     PANEL_BOX 15, 189, 22, 5, FUEL_EMPTY_BYTE    ;; tyres
     PANEL_BOX 15, 189, 15, 5, TYRE_BYTE
-    PANEL_BOX 42, 160, 10, 11, FUEL_EMPTY_BYTE   ;; SAVE and PUSH
-    PANEL_BOX 43, 161, 8, 9, GRASS_BYTE
-    PANEL_BOX 54, 160, 10, 11, FUEL_BYTE         ;; NORM, the active one
-    PANEL_BOX 66, 160, 10, 11, FUEL_EMPTY_BYTE
-    PANEL_BOX 67, 161, 8, 9, GRASS_BYTE
     PANEL_BOX 49, 173, 8, 11, FUEL_LOW_BYTE      ;; BOX: YES
     .db PANEL_END
 panel_texts:
     PANEL_TEXT 1, 174, ^/"FUEL"/
     PANEL_TEXT 1, 187, ^/"TYRE M"/
-    PANEL_TEXT 43, 161, ^/"SAVE"/
-    PANEL_TEXT 55, 161, ^/"NORM"/
-    PANEL_TEXT 67, 161, ^/"PUSH"/
     PANEL_TEXT 42, 174, ^/"BOX"/
     PANEL_TEXT 50, 174, ^/"YES"/
     PANEL_TEXT 62, 174, ^/"TYRE H"/
@@ -610,6 +670,9 @@ _hu_item:
     ld (hud_item), a
     cp #CAR_COUNT
     jp z, hud_title
+    cp #HUD_PUSH
+    jp nc, hud_push
+    cp #CAR_COUNT
     jp nc, hud_bar
     ld (hud_cell), a
     ld hl, #order
@@ -649,6 +712,79 @@ _hu_item:
     call hud_lap
     pop hl
     jp fwk_text_draw_small_digit
+
+;; Box of one push mode: lit when it is the active one
+hud_push:
+    sub #HUD_PUSH
+    ld c, a                      ;; C = mode
+    ld a, (push_mode)
+    sub c
+    jr z, _hp_active
+    ld a, #1
+_hp_active:
+    xor #1                       ;; 1 when active
+    ld b, a
+    call hud_changed
+    ret z
+    push bc
+    call hud_push_x
+    ld l, #HUD_PUSH_Y
+    ld h, #0
+    call fwk_video_get_ptr
+    ex de, hl
+    pop bc
+    push bc
+    ld a, b
+    or a
+    ld a, #FUEL_BYTE
+    jr nz, _hp_frame
+    ld a, #FUEL_EMPTY_BYTE
+_hp_frame:
+    ld bc, #(HUD_PUSH_H * 256 + HUD_PUSH_W)
+    call cpct_drawSolidBox_asm
+    pop bc
+    push bc
+    ld a, b
+    or a
+    jr nz, _hp_text
+    call hud_push_x
+    inc c
+    ld hl, #(HUD_PUSH_Y + 1)
+    call fwk_video_get_ptr
+    ex de, hl
+    xor a                        ;; GRASS_BYTE
+    ld bc, #(HUD_TEXT_H * 256 + HUD_PUSH_W - 2)
+    call cpct_drawSolidBox_asm
+_hp_text:
+    pop bc
+    push bc
+    ld a, c                      ;; names of 4 characters and a 0
+    add a, a
+    add a, a
+    add a, c
+    ld e, a
+    ld d, #0
+    ld hl, #push_names
+    add hl, de
+    push hl
+    call hud_push_x
+    inc c
+    ld hl, #(HUD_PUSH_Y + 1)
+    call fwk_video_get_ptr
+    pop iy
+    pop bc
+    jp fwk_text_draw
+
+;; In: C = mode. Out: C = x of its box. Modified: AF
+hud_push_x:
+    ld a, c
+    add a, a                     ;; * 12
+    add a, c
+    add a, a
+    add a, a
+    add a, #HUD_PUSH_X
+    ld c, a
+    ret
 
 ;; Fuel of the car in a place: a bar of HUD_BAR_W bytes, red when only one is left
 hud_bar:
@@ -1499,6 +1635,7 @@ _gap_far:
 top_speed:
     ld a, CAR_MAX(ix)
     add a, CAR_FORM(ix)
+    add a, CAR_PUSH(ix)
     inc CAR_SLIP(ix)
     dec CAR_SLIP(ix)
     jr z, _ts_min

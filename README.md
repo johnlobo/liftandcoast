@@ -4,7 +4,8 @@ Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-bet
 Cuatro coches autónomos corren en uno de cinco circuitos: giran en arco con 16 direcciones, levantan el pie antes
 de cada curva y adelantan por otro de los tres carriles gracias al rebufo. El ritmo de cada coche varía en cada
 vuelta. Antes de salir, izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza.
-El empuje, el box y los neumáticos del panel aún no hacen nada.
+En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `main.s`):
+más punta y más consumo, o levantar antes y gastar menos. El box y los neumáticos del panel aún no hacen nada.
 El coche rojo, el del jugador, sale último. Las velocidades van en dieciseisavos de paso (`SPEED_STEP`), para que una
 mejora pueda valer un 3 o un 6 %: forma y rebufo son `FORM_STEP` y `SLIP_GAIN`.
 
@@ -14,7 +15,7 @@ script y `glasnost build`; el motor copia sus tablas a RAM al elegirlo (`circuit
 Cada curva tiene su velocidad (en `CIRCUITS`) y cada coche su carácter: frena tarde o sale mejor
 (los dos últimos campos de `CAR`).
 El combustible no alcanza para la carrera a fondo: cada vuelta el coche calcula si le llega y levanta antes
-(`fuel_plan`) o ataca. Quema `burn_rate` por frame con gas, nada al coastear o frenar; el rebufo no gasta más.
+(`fuel_plan`) o ataca; en el tuyo lo decide el empuje. Quema `burn_rate` por frame con gas, nada al coastear o frenar; el rebufo no gasta más.
 La barra del HUD es el depósito; vacío, el coche va a `MIN_SPEED`.
 La carrera dura las vueltas del circuito; el HUD muestra la vuelta, el orden y la vuelta de cada coche. Los coches
 esperan en la línea de meta hasta que se pulsa una tecla; al acabar, cada uno se para pasada la

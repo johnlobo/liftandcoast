@@ -87,6 +87,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl cars, wp_x, wp_y, wp_dir, vel_x, vel_y
 .globl circuits, circuits_count, wp_count, line_x, lane_length, fuel_start, circuit_number
 .globl cpct_isKeyPressed_asm
+.globl push_mode, push_table
 .globl waiting, cpct_isAnyKeyPressed_asm
 .globl burn_rate
 .globl order, finished, race_laps, result_time, hud_drawn
@@ -159,7 +160,10 @@ CAR_LAP_FUEL = 29                ;; CAR_FUEL when the lap began
 CAR_ALONG = 31                   ;; how far it is along its straight, see car_along
 CAR_STEPS = 32                   ;; whole steps it moves in this frame
 CAR_RES = 33                     ;; and what is left for the next
-CAR_SIZE = 34
+CAR_PUSH = 34                    ;; added to its top speed, signed: the push of the player
+CAR_BURN = 35                    ;; added to the fuel it burns in a frame, signed
+CAR_AUTO = 36                    ;; 0 for the player, who decides how early to lift
+CAR_SIZE = 37
 CAR_COUNT = 4
 CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
 
@@ -168,7 +172,7 @@ CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
     .dw game_car_sprites + CAR_SPRITE_SET * team
     .db FOLLOW_DIST, max, lane, 0, 0, 0, max, 0, 0, lift, exit, 0, 0
     .dw 0, 0
-    .db DIST_MAX, 0, 0
+    .db DIST_MAX, 0, 0, 0, 0, team
 .endm
 
 WP_MAX = 16                      ;; waypoints a circuit can have
@@ -271,7 +275,16 @@ RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side c
 
 ;; HUD, on the grass inside the track: a title, and one cell per place with its
 ;; number, the colour of the car and its lap.
-HUD_ITEMS = CAR_COUNT + 2        ;; the cells, the title and the fuel of the player
+HUD_ITEMS = HUD_PUSH + PUSH_MODES        ;; the cells, the title, the fuel of the player and its push
+HUD_PUSH = CAR_COUNT + 2         ;; first item of the push modes
+HUD_PUSH_X = 42
+HUD_PUSH_Y = 160
+HUD_PUSH_W = 10
+HUD_PUSH_H = 11
+PUSH_SAVE = 0
+PUSH_NORM = 1
+PUSH_PUSH = 2
+PUSH_MODES = 3
 HUD_NONE = 0xFF
 HUD_BLINK = 0x40                 ;; bit of the frame count
 HUD_NAME = 0x70                  ;; + number of the circuit

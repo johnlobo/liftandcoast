@@ -44,7 +44,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "LAP", "PLACE"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "LAP", "PLACE"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fuel = raw[CONST["CAR_FUEL"]] | raw[CONST["CAR_FUEL"] + 1] << 8
         self.slip = raw[CONST["CAR_SLIP"]]
@@ -269,7 +269,7 @@ class Circuit(unittest.TestCase):
                                           (5, 12000, 2000, 0), (9, 2500, 2400, 8)):
                 emu.restore(start)
                 poke(0, X=CONST["LINE_X"] + 1, Y=126, PREV_X=CONST["LINE_X"] + 1, PREV_Y=126, X_FRAC=0, WP=7, LANE=0, TURN=0,
-                     DIR=12, DRAWN_DIR=12, LAP=lap - 1, PLACE=0, SPEED=4, LIFT=lift)
+                     DIR=12, DRAWN_DIR=12, LAP=lap - 1, PLACE=0, SPEED=4, LIFT=lift, AUTO=1)
                 for name, value in (("FUEL", fuel), ("LAP_FUEL", fuel + used)):
                     emu.write(address + CONST["CAR_" + name], value & 255)
                     emu.write(address + CONST["CAR_" + name] + 1, value >> 8)
@@ -1040,6 +1040,169 @@ class Selection(unittest.TestCase):
             self.assertEqual(emu.read("waiting", 1)[0], 0)
             self.assertEqual(emu.read("race_laps", 1)[0], CIRCUITS[1].laps)
             self.assertEqual(emu.read("wp_count", 1)[0], len(CIRCUITS[1].nodes))
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Push(unittest.TestCase):
+    """The order of the player: save, normal or push."""
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        right, left = (0, 0xFD), (1, 0xFE)
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            emu.run(60)
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def mode():
+                return emu.read("push_mode", 1)[0]
+            def boxes():
+                return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80 + 42, 34) for y in range(160, 171)]
+            table = emu.read("push_table", 9)
+            cls.burn = emu.read("burn_rate", 17)
+            cls.table = [[b - 256 if b > 127 else b for b in table[3 * k:3 * k + 3]] for k in range(3)]
+            cls.before = (mode(), cars()[0])
+            press(emu, 5, 0x7F, 6)
+            cls.start = emu.save()
+            emu.run(60)
+            cls.steps = [(mode(), cars(), boxes())]
+            for key in (right, right, left, left, left, right):
+                press(emu, *key)
+                emu.run(20)
+                cls.steps.append((mode(), cars(), boxes()))
+            emu.restore(cls.start)                  # a held key acts once
+            emu.run(20)
+            press(emu, *right, frames=60)
+            cls.held = mode()
+            emu.run(5)
+            emu.key(9, 0xF7, True)                  # and the joystick works too
+            emu.run(4)
+            emu.key(9, 0xF7, False)
+            emu.run(4)
+            cls.joy_top = mode()
+            press(emu, 9, 0xFB)
+            emu.run(4)
+            cls.joy = mode()
+            cls.runs = {}
+            for name, key in (("save", left), ("norm", None), ("push", right)):
+                emu.restore(cls.start)
+                if key:
+                    press(emu, *key)
+                run = []
+                for _ in range(1300):
+                    emu.run(1)
+                    run.append(cars())
+                cls.runs[name] = run
+            # Saving, at a speed below one step behind a car that is stopping, with and without slipstream.
+            emu.restore(cls.start)
+            press(emu, *left)
+            address = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)",
+                                    (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
+            cls.crawl = []
+            for slip in (0, 200):
+                for _ in range(12):
+                    for c, x in ((0, 65), (1, 60)):
+                        for name, value in (("X", x), ("PREV_X", x), ("Y", 136), ("PREV_Y", 136), ("DIR", 12), ("WP", 7),
+                                            ("LANE", STRIDE), ("SHIFT", 0), ("TURN", 0), ("SPEED", 16), ("SLIP", slip)):
+                            emu.write(address + c * SIZE + CONST["CAR_" + name], value)
+                    before = cars()[0]
+                    emu.run(1)
+                    cls.crawl.append((before, cars()[0]))
+            emu.restore(cls.start)                  # keys pressed all the time
+            cls.storm, rng = [], random.Random(5)
+            while len(cls.storm) < 1500:
+                emu.key(*rng.choice([right, left]), True)
+                for key in (right, left):
+                    emu.run(2)
+                    emu.key(*key, False)
+                emu.run(1)
+                cls.storm.append(cars())
+            emu.restore(cls.start)                  # the next race starts again in normal
+            press(emu, *right)
+            emu.write("race_laps", 1)
+            cls.reset = None
+            for _ in range(3000):
+                emu.run(1)
+                if emu.read("finished", 1)[0] == CARS and emu.read("waiting", 1)[0]:
+                    break
+                if emu.read("waiting", 1)[0]:
+                    cls.reset = (mode(), cars()[0])
+                    break
+
+    def check(self, mode, car):
+        speed, burn, lift = self.table[mode]
+        self.assertEqual((car.push, car.burn, car.lift), (speed & 0xFF, burn & 0xFF, lift))
+
+    def test_starts_in_normal(self):
+        self.assertEqual(self.before[0], CONST["PUSH_NORM"])
+        self.check(*self.before)
+
+    def test_left_and_right_stop_at_the_ends(self):
+        self.assertEqual([m for m, _, _ in self.steps], [1, 2, 2, 1, 0, 0, 1])
+        for mode, cars, _ in self.steps:
+            self.check(mode, cars[0])
+            self.assertTrue(all(c.push == 0 and c.burn == 0 and c.auto for c in cars[1:]), "only the player")
+            self.assertEqual(cars[0].auto, 0)
+
+    def test_held_key_and_joystick(self):
+        self.assertEqual((self.held, self.joy_top, self.joy), (2, 2, 1))
+
+    def test_panel_lights_the_active_mode(self):
+        green, grey = CONST["FUEL_BYTE"], CONST["FUEL_EMPTY_BYTE"]
+        for mode, _, boxes in self.steps:
+            for k in range(3):
+                edge = [boxes[y][12 * k] for y in range(11)]
+                self.assertEqual(set(edge), {green if k == mode else grey}, (mode, k))
+                self.assertEqual({boxes[0][12 * k + x] for x in range(10)}, {green if k == mode else grey})
+
+    def test_push_is_faster_and_thirstier(self):
+        def lap_fuel(run):
+            return run[0][0].fuel - run[-1][0].fuel
+        fuel = {k: lap_fuel(r) for k, r in self.runs.items()}
+        steps = {k: sum(f[0].steps for f in r) for k, r in self.runs.items()}
+        self.assertGreater(steps["push"], steps["norm"])
+        self.assertGreater(steps["norm"], steps["save"])
+        self.assertGreater(fuel["push"], fuel["norm"] * 1.2)
+        self.assertLess(fuel["save"], fuel["norm"] * .9)
+        rivals = {k: sum(f[1].steps for f in r) for k, r in self.runs.items()}
+        self.assertGreater(min(rivals.values()), 0)
+
+    def test_burn_of_each_mode_frame_by_frame(self):
+        for name, mode in (("save", 0), ("norm", 1), ("push", 2)):
+            steady = 0
+            run = [f[0] for f in self.runs[name][20:]]
+            for n, (a, b) in enumerate(zip(run, run[1:])):
+                if b.speed == a.speed and b.fuel and not b.place:
+                    steady += 1
+                    rate = self.burn[(b.speed - CONST["SLIP_GAIN"] * (b.slip > 0)) >> 3] + self.table[mode][1]
+                    self.assertEqual(a.fuel - b.fuel, rate, f"{name} frame {n}")
+            self.assertGreater(steady, 300, name)
+
+    def test_saving_at_a_crawl_does_not_drain_the_tank(self):
+        slow = [(a, b) for a, b in self.crawl if b.speed <= 16]
+        self.assertGreater(len(slow), 10)
+        for a, b in self.crawl:
+            self.assertIn(a.fuel - b.fuel, range(0, 6), f"speed {b.speed} slip {b.slip}")
+
+    def test_the_player_decides_how_early_to_lift(self):
+        for name, mode in (("save", 0), ("norm", 1), ("push", 2)):
+            lifts = {f[0].lift for f in self.runs[name][20:]}
+            self.assertEqual(lifts, {self.table[mode][2]}, name)
+        self.assertGreater(len({f[1].lift for f in self.runs["norm"]}), 1, "the rivals still plan")
+
+    def test_keys_all_the_time_are_safe(self):
+        on = ground(CIRCUITS[0])
+        for n, (f, g) in enumerate(zip(self.storm, self.storm[1:])):
+            for i, a in enumerate(g):
+                self.assertTrue(all(all(on[y][2 * a.x:2 * (a.x + W)]) for y in range(a.y, a.y + H)), f"{n} car {i}")
+                for b in g[:i]:
+                    self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"frame {n}")
+
+    def test_the_next_race_starts_in_normal(self):
+        self.assertIsNotNone(self.reset)
+        self.assertEqual(self.reset[0], CONST["PUSH_NORM"])
+        self.check(*self.reset)
 
 
 for _number, _circuit in enumerate(CIRCUITS[1:], 1):
