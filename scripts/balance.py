@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Bench of balance: whole races in BluePixel headless, per circuit, and what came out of them.
 
-    python3 scripts/balance.py [races=10] [circuit numbers...]
+    python3 scripts/balance.py [races=10] [circuit numbers...] [--types lift:exit,lift:exit,lift:exit]
 
 The player (car 0) follows a fixed policy, to be compared with the rivals: it asks for the pit
 on a lap that changes with each race, takes the tyres in NEXT_TYRES and keeps the push in
 NORM unless it has fuel to spare or runs short (POLICY 'plan') or never touches it ('norm').
+With --types the characters of the three rivals (CAR_LIFT:CAR_EXIT) are set by hand and rotated
+between the slots of the grid from race to race, so that the result tells the worth of each
+character apart from that of its slot.
 Prints one line per circuit and a summary; it also checks that no race has an overlap, a car
 off the asphalt or a stuck race.
 """
@@ -33,12 +36,17 @@ def tap(emu, key):
     return 7
 
 
-def race(emu, number, k, policy, on):
+def race(emu, number, k, policy, on, types=()):
     """One race; returns its outcome."""
     emu.run(5 * k + 3)                              # the moment of the start changes the race
     while emu.read("tyre_choice", 1)[0] != (0, 1, 2)[k % 3]:
         t.press(emu, *DOWN)
         emu.run(20)
+    if types:                                       # the rivals take the characters in turns
+        for c in range(1, t.CARS):
+            lift, exit_ = types[(c - 1 + k) % len(types)]
+            emu.write(ADDRESS + c * SIZE + CONST["CAR_LIFT"], lift)
+            emu.write(ADDRESS + c * SIZE + CONST["CAR_EXIT"], exit_)
     t.press(emu, 5, 0x7F, 6)
     circuit = t.CIRCUITS[number]
     planned, asked, order, passes = PIT_LAPS[k % len(PIT_LAPS)], False, None, 0
@@ -74,13 +82,20 @@ def race(emu, number, k, policy, on):
             break
     stuck = n >= 20000
     result = {c.place: i for i, c in enumerate(cars)}
-    return dict(cars=cars, winner=result.get(1), bad=bad, stuck=stuck, frames=n, passes=passes)
+    return dict(cars=cars, winner=result.get(1), bad=bad, stuck=stuck, frames=n, passes=passes, k=k)
 
 
 def main():
-    races = int(sys.argv[1]) if len(sys.argv) > 1 else 10
-    numbers = [int(a) for a in sys.argv[2:]] or range(len(t.CIRCUITS))
-    global G
+    args = sys.argv[1:]
+    types = []
+    if "--types" in args:
+        at = args.index("--types")
+        types = [tuple(int(v) for v in part.split(":")) for part in args[at + 1].split(",")]
+        del args[at:at + 2]
+    races = int(args[0]) if args else 10
+    numbers = [int(a) for a in args[1:]] or range(len(t.CIRCUITS))
+    global G, ADDRESS
+    ADDRESS = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)", (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
     G = {k: t.ground(t.CIRCUITS[k]) for k in numbers}
     for number in numbers:
         circuit, on = t.CIRCUITS[number], {}
@@ -90,7 +105,7 @@ def main():
             emu.run(60)
             out = []
             for k in range(races):
-                out.append(race(emu, number, k, "norm", on))
+                out.append(race(emu, number, k, "norm", on, types))
                 for _ in range(2500):
                     emu.run(1)
                     if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"]:
@@ -99,6 +114,17 @@ def main():
         places = [sum(r["cars"][c].place for r in out) / races for c in range(t.CARS)]
         dry = sum(c.fuel == 0 for r in out for c in r["cars"])
         stops = Counter(c.stops for r in out for c in r["cars"])
+        if types:
+            worth = {ty: [] for ty in types}
+            slots = [[] for _ in range(1, t.CARS)]
+            for r in out:
+                for c in range(1, t.CARS):
+                    worth[types[(c - 1 + r["k"]) % len(types)]].append(r["cars"][c].place)
+                    slots[c - 1].append(r["cars"][c].place)
+            print(f"{circuit.name:11s} place by character "
+                  + "  ".join(f"{ty[0]}:{ty[1]} {sum(v) / len(v):.2f}" for ty, v in worth.items())
+                  + "   by slot (blue, cyan, yellow) " + " ".join(f"{sum(v) / len(v):.2f}" for v in slots)
+                  + f"   player {places[0]:.2f}", flush=True)
         print(f"{circuit.name:11s} frames {sum(r['frames'] for r in out) // races:5d}  "
               f"wins R/B/C/Y {[wins[i] for i in range(t.CARS)]}  place of the player {places[0]:.2f}  "
               f"mean place {[round(p, 1) for p in places]}  dry {dry:2d}/{races * t.CARS}  stops {dict(stops)}  "

@@ -1251,7 +1251,9 @@ class Tyres(unittest.TestCase):
             cls.races, cls.seeds = {}, set()
             for compound in range(3):
                 emu.restore(waiting)
-                while emu.read("tyre_choice", 1)[0] != compound:
+                for _ in range(4):
+                    if emu.read("tyre_choice", 1)[0] == compound:
+                        break
                     press(emu, *down)
                     emu.run(20)
                 press(emu, 5, 0x7F, 6)
@@ -1655,7 +1657,9 @@ class Aero(unittest.TestCase):
             cls.runs, cls.rivals = {}, set()
             for aero in range(3):
                 emu.restore(cls.start)
-                while emu.read("aero_choice", 1)[0] != aero:
+                for _ in range(4):                  # a few tries: a broken key must fail, not hang
+                    if emu.read("aero_choice", 1)[0] == aero:
+                        break
                     press(emu, *key_a)
                     emu.run(20)
                 press(emu, 5, 0x7F, 6)
