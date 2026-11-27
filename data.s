@@ -5,6 +5,10 @@
 .area _DATA
 
 cars:: .ds CAR_COUNT * CAR_SIZE  ;; copied from grid at the start of a race
+trails:: .ds CAR_COUNT * TRAIL_SIZE ;; of each car: 1 while its trail is on screen, x, y
+trail_ptr:: .dw 0                 ;; record of the car being looked at
+trail_x:: .db 0                   ;; and where its trail goes
+trail_y:: .db 0
 order:: .ds CAR_COUNT            ;; numbers of the cars from first to last
 finished:: .db 0                 ;; cars that have seen the chequered flag
 waiting:: .db 0                  ;; WAIT_RELEASE or WAIT_PRESS before a race, 0 in it

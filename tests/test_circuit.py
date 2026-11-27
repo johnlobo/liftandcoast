@@ -101,6 +101,39 @@ def ground(circuit):
     return rows
 
 
+HEADING_BEHIND = {0: (0, H), 4: (-W, 0), 8: (0, -H), 12: (W, 0)}   # where the trail goes, by heading
+
+
+def trail_pixels(direction):
+    """The H rows of W bytes of the slipstream trail of a car heading that way."""
+    asphalt, white = ASPHALT, CONST["TEXT_BYTE"]
+    if direction in (4, 12):                        # streaks along x
+        return [[white if row in (1, 4, 6) else asphalt] * W for row in range(H)]
+    left = white & CONST["LEFT_PIXEL"] | asphalt & CONST["RIGHT_PIXEL"]
+    right = asphalt & CONST["LEFT_PIXEL"] | white & CONST["RIGHT_PIXEL"]
+    return [[left, right] for _ in range(H)]
+
+
+def read_trails(emu):
+    """Of each car, (x, y) of its trail on screen, or None."""
+    raw = emu.read("trails", CARS * CONST["TRAIL_SIZE"])
+    size = CONST["TRAIL_SIZE"]
+    return [(raw[c * size + 1], raw[c * size + 2]) if raw[c * size] else None for c in range(CARS)]
+
+
+def read_trail(emu):
+    """That of the player."""
+    return read_trails(emu)[0]
+
+
+def add_trails(screen, x, y, cars, trails, want):
+    """The byte at x, y with the trails over what is there."""
+    for car, trail in zip(cars, trails or ()):
+        if trail and 0 <= x - trail[0] < W and 0 <= y - trail[1] < H:
+            want = trail_pixels(car.drawn_dir)[y - trail[1]][x - trail[0]]
+    return want
+
+
 def boot(emu):
     """Runs the game until it waits for a key on the grid of the first circuit."""
     emu.load(PROJECT / "build/liftandcoast.dsk", PROJECT / "build/obj/liftandcoast.noi")
@@ -209,6 +242,7 @@ class Circuit(unittest.TestCase):
             cls.corner_speed = emu.read("corner_speed", WAYPOINTS)
             cls.screen = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
             cls.last = cars()
+            cls.last_trail = read_trails(emu)
             saved = emu.save()
             noi = (PROJECT / "build/obj/liftandcoast.noi").read_text()
             addresses = {n: int(a, 16) for n, a in re.findall(r"^DEF (\S+) (0x[0-9A-Fa-f]+)", noi, re.M)}
@@ -396,6 +430,22 @@ class Circuit(unittest.TestCase):
             for _ in range(12):
                 emu.run(1)
                 cls.abreast.append((cars(), body_pixels(emu)[1]))
+            # The same with the four of them trailing: the most that is drawn before the beam.
+            emu.restore(saved)
+            for car in cars():
+                for y in range(car.prev_y, car.prev_y + H):
+                    for x in range(car.prev_x, car.prev_x + W):
+                        emu.write(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80 + x, ASPHALT)
+            for c, (x, lane) in enumerate(((58, 0), (58, 1), (58, 2), (44, 1))):
+                y = cls.wp[5 + lane * STRIDE][1]
+                poke(c, X=x, Y=y, PREV_X=x, PREV_Y=y, DIR=4, DRAWN_DIR=4, TURN=0, WP=5, LANE=lane * STRIDE,
+                     SHIFT=0, SPEED=3, MAX=3, PIT=0, PLACE=0)
+            cls.streaked = []
+            for _ in range(12):
+                for c in range(CARS):
+                    poke(c, SLIP=CONST["SLIP_TIME"], FROM=250)
+                emu.run(1)
+                cls.streaked.append((cars(), body_pixels(emu)[1], read_trails(emu)))
 
     def test_boxes_fit_the_screen(self):
         for circuit in CIRCUITS:
@@ -511,6 +561,16 @@ class Circuit(unittest.TestCase):
                 scale = max(r[c] for r in self.raster) / max(
                     sum(mode0_pens(b).count(BODY_PENS[c]) for b in s) for s in self.sprites[c])
                 self.assertEqual(reds[c], body * scale, f"frame {n} car {c}")
+
+    def test_four_trails_on_the_top_straight_beat_the_beam(self):
+        self.assertTrue(all(all(trails) for _, _, trails in self.streaked[2:]), "the four trails are there")
+        for n, ((frame, reds, _), (before, _, _)) in enumerate(zip(self.streaked[2:], self.streaked[1:])):
+            for c, car in enumerate(frame):
+                body = sum(mode0_pens(b).count(BODY_PENS[c]) for b in self.sprites[c][car.drawn_dir])
+                scale = max(r[c] for r in self.raster) / max(
+                    sum(mode0_pens(b).count(BODY_PENS[c]) for b in s) for s in self.sprites[c])
+                self.assertEqual(reds[c], body * scale, f"frame {n} car {c}")
+                self.assertNotEqual((car.fx, car.fy), (before[c].fx, before[c].fy), f"frame {n}: a frame was lost")
 
     def test_runs_at_50_updates_per_second(self):
         for c, t in self.each():
@@ -665,7 +725,7 @@ class Circuit(unittest.TestCase):
                 if b.place:
                     self.assertEqual(used, 0, f"car {c} frame {n}: burns after the flag")
                     continue
-                rate = self.burn[(b.speed - CONST["SLIP_GAIN"] * (b.slip > 0)) >> 3]
+                rate = self.burn[max(0, b.speed - CONST["SLIP_GAIN"] * (b.slip > 0)) >> 3]
                 if b.speed > a.speed:
                     self.assertIn(used, {rate + CONST["BURN_ACCEL"], a.fuel}, f"car {c} frame {n}")
                 elif b.speed < a.speed:
@@ -860,9 +920,9 @@ class Circuit(unittest.TestCase):
                 self.assertIn(self.raster[n][c] / scale, allowed, f"frame {n} car {c}")
 
     def test_screen_is_track_plus_cars_without_trails(self):
-        self.check_screen(self.screen, self.last)
+        self.check_screen(self.screen, self.last, self.last_trail)
 
-    def check_screen(self, screen, cars):
+    def check_screen(self, screen, cars, trail=None):
         bad = []
         for y, row in enumerate(screen):
             for x in range(80):
@@ -872,6 +932,7 @@ class Circuit(unittest.TestCase):
                 want = (ASPHALT & 0xAA if left else GRASS) | (ASPHALT & 0x55 if right else GRASS)
                 if x == CONST["LINE_X"] and (124 <= y < 156 or 108 <= y < 120):     # chequered, over the bottom straight
                     want = 0x55 if y & 2 else 0xAA
+                want = add_trails(screen, x, y, cars, trail, want)
                 for car, art in zip(cars, self.sprites):
                     if 0 <= x - car.prev_x < W and 0 <= y - car.prev_y < H:
                         want = art[car.drawn_dir][(y - car.prev_y) * W + x - car.prev_x]
@@ -900,7 +961,7 @@ class OtherCircuit:
                 return [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(200)]
             art = emu.read("game_car_sprites", CARS * 16 * W * H)
             cls.sprites = [[art[(c * 16 + d) * W * H:(c * 16 + d + 1) * W * H] for d in range(16)] for c in range(CARS)]
-            cls.grid = (screen(), cars())
+            cls.grid = (screen(), cars(), read_trails(emu))
             cls.tables = (emu.read("wp_x", 6 * STRIDE), emu.read("wp_dir", STRIDE))
             address = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)",
                                     (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
@@ -917,7 +978,7 @@ class OtherCircuit:
                     emu.run(1)
                     run.append(cars())
                 cls.runs.append((tops, run))
-            cls.last = (screen(), cars())
+            cls.last = (screen(), cars(), read_trails(emu))
             emu.restore(waiting)
             press(emu, 5, 0x7F, 6)
             cls.race = []
@@ -929,7 +990,7 @@ class OtherCircuit:
             for _ in range(100):
                 emu.run(1)
                 cls.race.append(cars())
-            cls.final = (screen(), cars())
+            cls.final = (screen(), cars(), read_trails(emu))
 
     def everything(self):
         yield from self.runs
@@ -961,6 +1022,12 @@ class OtherCircuit:
                     for b in frame[:i]:
                         self.assertFalse(abs(a.x - b.x) < W and abs(a.y - b.y) < H, f"{tops} frame {n}: {a.x},{a.y}")
 
+    def test_no_car_moves_more_than_eight_steps_a_frame(self):
+        # More would leave pixels behind. The fastest runs here would, with the slipstream.
+        tops = [c.top for _, run in self.everything() for f in run for c in f]
+        self.assertLessEqual(max(tops), CONST["TOP_MAX"])
+        self.assertLessEqual(max(c.steps for _, run in self.everything() for f in run for c in f), 8)
+
     def test_cars_do_not_wiggle_after_the_corners(self):
         for tops, run in self.everything():
             for c in range(CARS):
@@ -988,7 +1055,7 @@ class OtherCircuit:
         self.assertEqual(max(c.lap for c in final), self.circuit.laps)
 
     def test_screen_is_the_circuit_plus_the_cars(self):
-        for screen, cars in (self.grid, self.last, self.final):
+        for screen, cars, trail in (self.grid, self.last, self.final):
             bad = []
             for y in range(158):
                 if y in (96, 97):                 # marks of the pit places
@@ -998,12 +1065,172 @@ class OtherCircuit:
                     want = (ASPHALT & 0xAA if left else GRASS) | (ASPHALT & 0x55 if right else GRASS)
                     if x == self.circuit.line_x and (124 <= y < 156 or 108 <= y < 120):
                         want = 0x55 if y & 2 else 0xAA
+                    want = add_trails(screen, x, y, cars, trail, want)
                     for car, art in zip(cars, self.sprites):
                         if 0 <= x - car.prev_x < W and 0 <= y - car.prev_y < H:
                             want = art[car.drawn_dir][(y - car.prev_y) * W + x - car.prev_x]
                     if screen[y][x] != want:
                         bad.append((x, y, hex(screen[y][x])))
             self.assertEqual(bad[:5], [])
+
+
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Trail(unittest.TestCase):
+    """The streaks behind a car while it has slipstream."""
+    @classmethod
+    def setUpClass(cls):
+        from bluepixel_adapter import BluePixel
+        noi = (PROJECT / "build/obj/liftandcoast.noi").read_text()
+        address = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)", noi, re.M)[1], 16)
+        cls.runs = {}
+        with BluePixel(HEADLESS, ROMS) as emu:
+            def cars():
+                raw = emu.read("cars", CARS * SIZE)
+                return [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+            def box(x, y):
+                return [list(emu.read(0xC000 + (k & 7) * 0x800 + (k >> 3) * 80 + x, W)) for k in range(y, y + H)]
+            boot(emu)
+            emu.run(60)
+            saved = emu.save()
+            # races of each circuit
+            for number in range(len(CIRCUITS)):
+                emu.restore(saved)
+                choose(emu, number)
+                emu.run(60)
+                press(emu, 5, 0x7F, 6)
+                emu.write("rand", 5)
+                emu.write("fwk_system_frame_count", 0)
+                emu.write("race_laps", CONST["PRACTICE"])
+                run = []
+                for _ in range(1500):
+                    emu.run(1)
+                    run.append((cars(), [(t, box(*t) if t else None) for t in read_trails(emu)]))
+                cls.runs[number] = run
+            # the player alone: slipstream by hand, running out
+            emu.restore(saved)
+            press(emu, 5, 0x7F, 6)
+            emu.write("race_laps", CONST["PRACTICE"])
+            for c in range(1, CARS):                       # parked out of the way, on the line
+                emu.write(address + c * SIZE + CONST["CAR_PLACE"], c)
+                emu.write(address + c * SIZE + CONST["CAR_SPEED"], 0)
+            emu.run(500)                                   # until they stop beyond the line
+            emu.write(address + CONST["CAR_SLIP"], 0)
+            emu.run(2)                                     # and the trail they gave is gone
+            cls.parked = [c.speed for c in cars()[1:]]
+            cls.alone = []
+            for n in range(900):
+                if 100 <= n < 300:                         # a car ahead
+                    emu.write(address + CONST["CAR_SLIP"], CONST["SLIP_TIME"])
+                elif 300 <= n < 500:                       # just gone
+                    emu.write(address + CONST["CAR_SLIP"], CONST["SLIP_TIME"] - 1)
+                emu.run(1)
+                cls.alone.append((cars()[0], read_trail(emu)))
+            cls.left = [emu.read(0xC000 + (y & 7) * 0x800 + (y >> 3) * 80, 80) for y in range(158)]
+            cls.left_cars = cars()
+            # A moment with the trail on screen, heading west, near enough the corner ahead.
+            for _ in range(2000):
+                emu.write(address + CONST["CAR_SLIP"], CONST["SLIP_TIME"])
+                emu.run(1)
+                then, where = cars()[0], read_trail(emu)
+                if where and then.drawn_dir == 12 and 40 < then.dist < 150:
+                    break
+            else:
+                raise RuntimeError("no trail heading west")
+            state = emu.save()
+            # One frame from the same moment: a car put where the trail goes, and the start
+            # of the straight put just nearer or just farther than TRAIL_CLEAR.
+            def rival():
+                for name, value in zip(("X", "PREV_X", "Y", "PREV_Y"), (where[0], where[0], where[1], where[1])):
+                    emu.write(address + SIZE + CONST["CAR_" + name], value)
+            def driven(lines):
+                return lambda: emu.write(address + CONST["CAR_FROM"], then.dist + lines)
+            cls.scenes = {}
+            for name, change in (("as it was", lambda: None), ("car behind", rival),
+                                 ("just out of the corner", driven(CONST["TRAIL_CLEAR"] - 12)),
+                                 ("well out of it", driven(CONST["TRAIL_CLEAR"] + 12))):
+                emu.restore(state)
+                emu.write(address + CONST["CAR_SLIP"], CONST["SLIP_TIME"])
+                change()
+                emu.run(1)
+                cls.scenes[name] = read_trail(emu)
+
+    def frames(self):
+        """Every car in every frame: circuit, frame, car, before, all the cars, trail, its pixels."""
+        for number, run in self.runs.items():
+            for n, ((before, _), (now, trails)) in enumerate(zip(run, run[1:])):
+                for c, (trail, pixels) in enumerate(trails):
+                    yield number, n, c, before[c], now, trail, pixels
+
+    def test_every_car_shows_it_in_every_circuit(self):
+        for number, run in self.runs.items():
+            for c in range(CARS):
+                slip = sum(now[c].slip > 0 for now, _ in run)
+                shown = sum(trails[c][0] is not None for _, trails in run)
+                self.assertGreaterEqual(shown, slip // 5, f"circuit {number} car {c}: {shown} of {slip} frames")
+        total = Counter(f[2] for f in self.frames() if f[5] is not None)
+        self.assertTrue(all(total[c] for c in range(CARS)), total)      # the pole has little of it
+        self.assertGreater(sum(total[c] for c in range(1, CARS)), 500, total)
+
+    def test_only_behind_a_car_with_slipstream_on_a_straight(self):
+        for number, n, c, before, now, trail, pixels in self.frames():
+            if trail is None:
+                continue
+            me, where = now[c], f"circuit {number} frame {n} car {c}"
+            self.assertGreater(before.slip, 0, where)
+            self.assertEqual((before.pit, before.place, before.turn), (0, 0, 0), where)
+            dx, dy = HEADING_BEHIND[me.drawn_dir]
+            self.assertEqual(trail, (me.prev_x + dx, me.prev_y + dy), where)
+            self.assertEqual(pixels, trail_pixels(me.drawn_dir), where)
+
+    def test_it_stays_on_the_asphalt_and_off_the_cars(self):
+        grounds = {n: ground(CIRCUITS[n]) for n in self.runs}
+        for number, n, c, _, now, trail, _ in self.frames():
+            if trail is None:
+                continue
+            x, y = trail
+            self.assertTrue(all(all(grounds[number][r][2 * x:2 * (x + W)]) for r in range(y, y + H)),
+                            f"circuit {number} frame {n} car {c}: grass at {trail}")
+            for other in now:
+                self.assertFalse(abs(other.prev_x - x) < W and abs(other.prev_y - y) < H,
+                                 f"circuit {number} frame {n} car {c}: on a car at {trail}")
+
+    def test_not_over_a_car_nor_just_out_of_a_corner(self):
+        self.assertIsNotNone(self.scenes["as it was"])
+        self.assertIsNone(self.scenes["car behind"])
+        self.assertIsNone(self.scenes["just out of the corner"])
+        self.assertIsNotNone(self.scenes["well out of it"])
+
+    def shown(self, first, last):
+        """Of the frames in which the road lets the trail show, whether it did."""
+        return [t is not None for (c, _), (_, t) in zip(self.alone[first - 1:last - 1], self.alone[first:last])
+                if c.turn == c.shift == c.pit == 0 and c.dir % 4 == 0 and c.frm - c.dist >= CONST["TRAIL_CLEAR"]]
+
+    def test_steady_behind_a_car_blinking_when_it_is_gone_and_leaves_nothing(self):
+        self.assertEqual(self.parked, [0] * (CARS - 1))
+        self.assertTrue(all(trail is None for _, trail in self.alone[:100]))
+        steady, leftover = self.shown(101, 300), self.shown(301, 500)
+        self.assertGreater(len(steady), 40)
+        self.assertGreater(len(leftover), 40)
+        self.assertTrue(all(steady), "steady while a car is ahead")
+        self.assertTrue(len(leftover) // 4 < sum(leftover) < len(leftover) * 3 // 4,
+                        f"it blinks once the car is gone: {sum(leftover)} of {len(leftover)}")
+        self.assertTrue(all(trail is None for _, trail in self.alone[500 + CONST["SLIP_TIME"] + 1:]))
+
+    def test_the_slipstream_lasts_a_second(self):
+        self.assertEqual(CONST["SLIP_TIME"], 50)
+        self.assertEqual(self.alone[500 + CONST["SLIP_TIME"] - 6][0].slip > 0, True)
+        self.assertEqual(self.alone[500 + CONST["SLIP_TIME"] + 1][0].slip, 0)
+
+        grid = ground(CIRCUITS[0])
+        for y in range(120, 156):                          # the straight of the line, without the cars
+            for x in range(80):
+                if any(0 <= x - c.prev_x < W and 0 <= y - c.prev_y < H for c in self.left_cars):
+                    continue
+                left, right = grid[y][2 * x:2 * x + 2]
+                want = (ASPHALT & 0xAA if left else GRASS) | (ASPHALT & 0x55 if right else GRASS)
+                if x == CIRCUITS[0].line_x and y >= 124:
+                    want = 0x55 if y & 2 else 0xAA
+                self.assertEqual(self.left[y][x], want, (x, y))
 
 
 class Geometry(unittest.TestCase):
@@ -1207,7 +1434,7 @@ class Push(unittest.TestCase):
             for n, (a, b) in enumerate(zip(run, run[1:])):
                 if b.speed == a.speed and b.fuel and not b.place:
                     steady += 1
-                    rate = self.burn[(b.speed - CONST["SLIP_GAIN"] * (b.slip > 0)) >> 3] + self.table[mode][1]
+                    rate = max(0, self.burn[max(0, b.speed - CONST["SLIP_GAIN"] * (b.slip > 0)) >> 3] + self.table[mode][1])
                     self.assertEqual(a.fuel - b.fuel, rate, f"{name} frame {n}")
             self.assertGreater(steady, 300, name)
 
@@ -1589,6 +1816,7 @@ class Pit(unittest.TestCase):
             cls.busy = scene(6, (0, dict(X=pit_end - 2, Y=126, BOX=1, SPEED=64, MAX=64)),
                              (1, dict(PIT=lane, X=pit_end - 6, Y=110)))
             cls.free = scene(8, (0, dict(X=pit_end - 2, Y=126, BOX=1, SPEED=64, MAX=64)))
+            cls.slipping = scene(60, (0, dict(X=pit_end - 2, Y=126, BOX=1, SLIP=CONST["SLIP_TIME"], SPEED=64, MAX=64)))
             cls.right = scene(12, (0, dict(X=55, Y=136, LANE=STRIDE, BOX=1, SLIP=200, SPEED=64, MAX=64, FROM=250)))
             cls.stays = scene(12, (0, dict(X=55, Y=136, LANE=STRIDE, BOX=0, SLIP=200, SPEED=64, MAX=64, FROM=250)))
             # Without a stop one ends behind those that stopped.
@@ -1683,6 +1911,11 @@ class Pit(unittest.TestCase):
     def test_it_goes_to_the_right_lane_for_the_pit(self):
         self.assertEqual(self.right[-1][0].lane, 0)
         self.assertEqual(self.stays[-1][0].lane, STRIDE, "with the slipstream it would stay")
+
+    def test_the_slipstream_does_not_wait_in_the_pit(self):
+        inside = [f[0] for f in self.slipping if f[0].pit]
+        self.assertGreater(len(inside), 30, "it went in")
+        self.assertEqual({c.slip for c in inside}, {0}, "or it would come out with it, and nobody ahead")
 
     def test_the_flag_in_the_pit(self):
         self.assertGreater(self.flag.place, 1)
@@ -1903,9 +2136,11 @@ class Result(unittest.TestCase):
             def race(pit):
                 """A whole race; the player stops on lap 6 when pit."""
                 emu.restore(start)
-                press(emu, 5, 0x7F, 6)
+                emu.key(5, 0x7F, True)      # sampled from the key: the pole crosses the line at once
                 samples, held = [], 0
-                for _ in range(12000):
+                for n in range(12000):
+                    if n == 6:
+                        emu.key(5, 0x7F, False)
                     emu.run(1)
                     now = cars()
                     clock = emu.read("race_clock", 2)

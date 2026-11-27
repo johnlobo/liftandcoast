@@ -26,8 +26,10 @@ _lp_menu:
     call strategy_key
     jr loop
 _lp_race:
-    ld hl, #car_draw             ;; first, ahead of the beam
+    call trail_erase             ;; first, ahead of the beam
+    ld hl, #car_draw
     call cars_each
+    call trail_draw
     ld a, (waiting)
     or a
     jr z, race_frame

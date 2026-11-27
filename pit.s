@@ -58,6 +58,7 @@ _pe_next:
     add iy, de
     djnz _pe_car
     ld CAR_PIT(ix), #PIT_IN
+    ld CAR_SLIP(ix), #0          ;; it does not count down in the pit: it must not wait there
     ret
 
 ;; Drive the car of IX through the pit by its state. Modified: AF,BC,DE,HL,IY

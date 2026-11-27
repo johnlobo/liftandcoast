@@ -36,6 +36,7 @@
     "car.s",
     "pit.s",
     "traffic.s",
+    "trail.s",
     "circuits.s",
     "common.inc",
     "generated/project.inc",

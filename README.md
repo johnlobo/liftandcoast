@@ -17,7 +17,12 @@ recta de meta (el coche va solo hacia él), hay un garaje por equipo y al salir 
 no para se clasifica detrás de los que sí. Se cierra cuando el líder empieza la última vuelta. Los estados están en
 `pit_drive`.
 El coche rojo, el del jugador, sale último. Las velocidades van en dieciseisavos de paso (`SPEED_STEP`), para que una
-mejora pueda valer un 3 o un 6 %: forma y rebufo son `FORM_STEP` y `SLIP_GAIN`.
+mejora pueda valer unos pocos puntos: la forma de cada vuelta es `FORM_STEP` y el rebufo, mucho más, `SLIP_GAIN` sobre
+una punta de 64. Ningún coche pasa de `TOP_MAX`.
+El rebufo lo da un coche delante en tu carril, a menos de `SLIP_DIST`, y dura `SLIP_TIME` (1 s) cuando deja de estarlo.
+Mientras un coche lo tiene, el tuyo o un rival, deja una estela blanca detrás (`trail.s`): fija con coche delante, parpadeando en el
+segundo que queda. Solo se ve en las rectas y sin cambiar de carril ni estar en boxes: en curva el rebufo sigue aunque no
+se vea. Tampoco se dibuja sobre otro coche.
 
 Los circuitos son datos: la lista `CIRCUITS` de `scripts/gen_circuits.py` (esquinas sobre una rejilla de 5 x 3,
 velocidad de cada curva, combustible y vueltas) genera `circuits.s`. Para añadir uno, edita la lista y ejecuta el
@@ -25,7 +30,7 @@ script y `glasnost build`; el motor copia sus tablas a RAM al elegirlo (`circuit
 Cada curva tiene su velocidad (en `CIRCUITS`) y cada coche su carácter: frena tarde o sale mejor
 (los dos últimos campos de `CAR`).
 El combustible no alcanza para la carrera a fondo: cada vuelta el coche calcula si le llega y levanta antes
-(`fuel_plan`) o ataca; en el tuyo lo decide el empuje. Quema `burn_rate` por frame con gas, nada al coastear o frenar; el rebufo no gasta más.
+(`fuel_plan`) o ataca; en el tuyo lo decide el empuje. Quema `burn_rate` por frame con gas, nada al coastear o frenar; la velocidad que regala el rebufo (`SLIP_GAIN`) no cuenta para el consumo, así que a rebufo se gasta menos.
 La barra del HUD es el depósito; vacío, el coche va a `MIN_SPEED`.
 La carrera dura las vueltas del circuito; el HUD muestra la vuelta, el orden y la vuelta de cada coche. Los coches
 esperan en la línea de meta hasta que se pulsa una tecla; al acabar, cada uno se para pasada la
@@ -65,6 +70,7 @@ Tu código se reparte por funcionalidad (constantes, macros y `.globl` en `commo
 | `result.s` | lo que se anota de cada coche y la pantalla de resultado |
 | `menu.s` | pantalla de estrategia y sorteo de los rivales |
 | `draw.s` | pista, coches y línea de meta |
+| `trail.s` | la estela del rebufo |
 | `car.s` | conducción: trayectoria, lift and coast, velocidad máxima, movimiento |
 | `pit.s` | calle de boxes y máquina de estados de la parada |
 | `traffic.s` | adelantamientos, cambios de carril, rebufo, ritmo de los de delante |

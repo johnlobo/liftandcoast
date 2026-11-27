@@ -218,6 +218,7 @@ VEL_X_3    = 30
 ;; it turns, inside the turn_dist of its speed.
 SPEED_STEP = 16                  ;; speeds are in sixteenths of a step per frame
 MIN_SPEED = 32
+TOP_MAX = 128                    ;; 8 steps: no car goes faster, see above
 LIFT_DIST = 34
 ;; Nearer than FOLLOW_DIST a car takes the cruising pace of the one ahead, until
 ;; the gap opens to RELEASE_DIST (the band must exceed the 4 lines x is rounded to,
@@ -247,12 +248,20 @@ LEAVE_DIST = 18                  ;; nor sooner than this after a corner: cars st
 CLEAR_DIST = 44
 RETURN_DIST = 50                ;; the same, to go back towards the right lane
 ;; Nearer than SLIP_DIST behind another car in its lane a car gains SLIP_GAIN,
-;; which lasts SLIP_TIME frames more.
+;; which lasts SLIP_TIME frames more once that car is no longer there: CAR_SLIP is
+;; SLIP_TIME while it is.
 SLIP_DIST = 90
-SLIP_GAIN = 12
+SLIP_GAIN = 24
 PASS_GAIN = 3                    ;; a car changes lane for more than this
 FORM_STEP = 8
-SLIP_TIME = 240
+SLIP_TIME = 50
+;; The trail behind a car while it has slipstream, a car length of streaks: steady with
+;; a car ahead, blinking in the SLIP_TIME that is left once it is gone.
+TRAIL_SIZE = 3                   ;; record of each car in trails: on, x, y
+TRAIL_CLEAR = 40                 ;; lines past the start of a straight before it shows
+TRAIL_BLINK = 8                  ;; bit of the frame count
+TRAIL_LEFT_BYTE = 0xAE           ;; white (pen 15) left pixel, asphalt right one
+TRAIL_RIGHT_BYTE = 0x5D          ;; and the other way round
 RAND_SEED = 0x5A
 RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
 RAND_STEPS = 3
@@ -489,6 +498,8 @@ DIR_WEST = 12                    ;; N and W decrease a coordinate, E and S incre
 .globl axis_distance, car_drive, car_move, rand_next, table_get   ;; car.s
 .globl in_pit, pit_drive, pit_enter, pit_plan   ;; pit.s
 .globl car_along, overtake, traffic   ;; traffic.s
+.globl trail_erase, trail_draw   ;; trail.s
+.globl trails, trail_ptr, trail_x, trail_y
 .globl race_clock, results, res_by_place, result_start, result_tick, result_lap   ;; result.s
 .globl result_flag, result_key, result_show
 .globl screen_start   ;; main.s

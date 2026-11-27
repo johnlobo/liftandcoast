@@ -66,7 +66,13 @@ _rr_aero:
     pop de
     add ix, de
     djnz _rr_car
+    ld hl, #trails               ;; the screen is new
+    ld b, #(CAR_COUNT * TRAIL_SIZE)
     xor a
+_rr_trail:
+    ld (hl), a
+    inc hl
+    djnz _rr_trail
     ld (finished), a
     ld (result_time), a
     ld (push_held), a

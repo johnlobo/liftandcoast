@@ -390,8 +390,12 @@ _ts_min:
     ld a, #MIN_SPEED             ;; the tank is empty
 _ts_fuel:
     cp #MIN_SPEED
-    jr nc, _ts_store
+    jr nc, _ts_max
     ld a, #MIN_SPEED
+_ts_max:
+    cp #(TOP_MAX + 1)
+    jr c, _ts_store
+    ld a, #TOP_MAX
 _ts_store:
     ld CAR_TOP(ix), a
     ret
