@@ -33,15 +33,16 @@ push_names:: .asciz "SAVE"
 push_table:: .db -4, -1, 32, -1
     .db 0, 0, 12, 0
     .db 12, 2, 0, 1
-;; Grip of new tyres (added to the speed of the corners) and wear in a frame: S, M, H
-tyre_grip:: .db 6, 4, 2
-tyre_rate:: .db 4, 3, 2
+;; Grip of new tyres (added to the speed of the corners, half to the top speed) and wear
+;; in a frame: S, M, H
+tyre_grip:: .db 12, 7, 3
+tyre_rate:: .db 6, 3, 1
 tyre_letters:: .ascii "SMH"          ;; and then those of the aerodynamics: straights, middle, corners
     .ascii "SMC"
 ;; Top speed and grip in the corners added by each aerodynamics, in sixteenths
-aero_table:: .db 6, -4
+aero_table:: .db 5, -5
     .db 0, 0
-    .db -6, 4
+    .db -5, 5
 hud_places:: .asciz "1    2    3    4"
 hud_finish:: .asciz "   FINISH    "
 hud_press::  .asciz "PRESS ANY KEY"

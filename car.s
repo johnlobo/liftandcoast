@@ -359,13 +359,23 @@ _cd_right:
     ld CAR_DIR(ix), a
     ret
 
-;; Out: A = CAR_TOP of the car of IX, updated. Counts its slipstream down.
+;; Out: A = CAR_TOP of the car of IX, updated: form, push, aerodynamics, half the grip of
+;; its tyres (not in practice) and slipstream. Counts the slipstream down.
 ;; Modified: F,B
 top_speed:
     ld a, CAR_MAX(ix)
     add a, CAR_FORM(ix)
     add a, CAR_PUSH(ix)
     add a, CAR_DRAG(ix)
+    ld b, a
+    ld a, (race_laps)
+    cp #PRACTICE                 ;; the tyres do not count in practice
+    ld a, b
+    jr z, _ts_slip
+    ld b, CAR_GRIP(ix)           ;; half the grip of its tyres, signed
+    sra b
+    add a, b
+_ts_slip:
     inc CAR_SLIP(ix)
     dec CAR_SLIP(ix)
     jr z, _ts_min

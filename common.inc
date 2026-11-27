@@ -152,7 +152,7 @@ CAR_LANE = 16                    ;; LANE_RIGHT to LANE_LEFT
 CAR_SHIFT = 17                   ;; 1 while changing lane (it occupies both)
 CAR_FORM = 18                    ;; -FORM_STEP, 0 or FORM_STEP on top of CAR_MAX, drawn every lap
 CAR_SLIP = 19                    ;; frames of slipstream left
-CAR_TOP = 20                     ;; top speed now: CAR_MAX + CAR_FORM + slipstream
+CAR_TOP = 20                     ;; top speed now: CAR_MAX + form, push, drag, half the grip and slipstream
 CAR_FROM = 21                    ;; CAR_DIST when the straight began, 0 = not set yet
 CAR_TURN = 22                    ;; speed steps left of the arc of a corner
 CAR_LIFT = 23                    ;; lines it coasts before braking at LIFT_DIST
@@ -169,7 +169,7 @@ CAR_BURN = 35                    ;; added to the fuel it burns in a frame, signe
 CAR_AUTO = 36                    ;; 0 for the player, who decides how early to lift
 CAR_TYRE = 37                    ;; TYRE_S, TYRE_M or TYRE_H
 CAR_WEAR = 38                    ;; 16 bits, up to TYRE_LIFE * 256
-CAR_GRIP = 40                    ;; added to the speed of the corners, signed
+CAR_GRIP = 40                    ;; added to the speed of the corners, and half to the top speed, signed
 CAR_HARD = 41                    ;; added to the wear in a frame, signed: the push of the player
 CAR_BOX = 42                     ;; 1 when it asks for the pit
 CAR_PIT = 43                     ;; state in the pit, 0 on the track
@@ -378,9 +378,9 @@ MENU_HEAD_Y = 115
 MENU_RIVAL_Y = 126               ;; one every 10 lines, menu_rivals depends on it
 MENU_RTYRE_X = 36
 MENU_RAERO_X = 54
-WEAR_SCALE = 8                   ;; bars: life = WEAR_SCALE - tyre_rate
+WEAR_SCALE = 7                   ;; bars: life = WEAR_SCALE - tyre_rate
 SPEED_SCALE = 7                  ;; and SCALE + what aero_table adds
-CORNER_SCALE = 5
+CORNER_SCALE = 7
 RIGHT_PIXEL = 0x55
 RANK_MARGIN = 12                 ;; lines a car must lead by, for side by side cars not to flicker
 
@@ -405,6 +405,7 @@ TYRE_M = 1
 TYRE_H = 2
 TYRES = 3
 TYRE_LIFE = 16                   ;; sixteenths of grip a tyre can lose; bytes of its bar
+GRIP_DEAD = -10                  ;; grip of a worn out tyre, signed
 HUD_TYRE_X = 11
 HUD_TYRE_Y = 187
 HUD_BOX_X = 48

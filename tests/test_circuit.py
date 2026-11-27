@@ -24,7 +24,7 @@ sys.path.insert(0, str(GLASNOST / "tools/glasnost"))
 FRAMES = int(os.environ.get("LAP_FRAMES", 4000))
 CAPTURES = 1000                                 # frames checked on screen, over a lap
 CONST = {k: int(v, 0) for k, v in re.findall(
-    r"^([A-Z_0-9]+) *= *(0x[0-9A-Fa-f]+|\d+)", (PROJECT / "common.inc").read_text(), re.M)}
+    r"^([A-Z_0-9]+) *= *(0x[0-9A-Fa-f]+|-?\d+)", (PROJECT / "common.inc").read_text(), re.M)}
 sys.path.insert(0, str(PROJECT / "scripts"))
 import gen_circuits  # noqa: E402
 CIRCUITS = gen_circuits.circuits()
@@ -44,7 +44,7 @@ BODY_RGB = ((255, 0, 0), (0, 0, 255), (0, 255, 255), (255, 255, 0))
 class Car:
     """One record of the table cars."""
     def __init__(self, raw):
-        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "TYRE", "GRIP", "HARD", "AERO", "DRAG", "DOWN", "BOX", "PIT", "NEXT", "STOPS", "TIMER", "PIT_LAP", "LAP", "PLACE"):
+        for name in ("X", "Y", "DIR", "SPEED", "MAX", "WP", "DIST", "PREV_X", "PREV_Y", "DRAWN_DIR", "LANE", "SHIFT", "TOP", "FROM", "TURN", "STEPS", "LIFT", "EXIT", "PUSH", "BURN", "AUTO", "TYRE", "GRIP", "HARD", "AERO", "DRAG", "DOWN", "BOX", "PIT", "NEXT", "STOPS", "TIMER", "PIT_LAP", "LAP", "PLACE", "FORM"):
             setattr(self, {"FROM": "frm"}.get(name, name.lower()), raw[CONST["CAR_" + name]])
         self.fuel = raw[CONST["CAR_FUEL"]] | raw[CONST["CAR_FUEL"] + 1] << 8
         self.slip = raw[CONST["CAR_SLIP"]]
@@ -1242,6 +1242,14 @@ def signed(byte):
 
 
 @unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+def grip_of(new, wear):
+    """Of a tyre with that grip when new: it loses one a 256 of wear, and when worn out all
+    compounds are alike."""
+    if wear >> 8 >= CONST["TYRE_LIFE"]:
+        return CONST["GRIP_DEAD"]
+    return max(CONST["GRIP_DEAD"], new - (wear >> 8))
+
+
 class Tyres(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1307,6 +1315,19 @@ class Tyres(unittest.TestCase):
             cls.low = (cars()[0], panel(15, 16, 189, 5))
             emu.run(700)
             cls.worn = (cars()[0], panel(15, 16, 189, 5))
+            emu.restore(waiting)                    # hard tyres nearly worn out
+            for _ in range(4):
+                if emu.read("tyre_choice", 1)[0] == CONST["TYRE_H"]:
+                    break
+                press(emu, *down)
+                emu.run(20)
+            press(emu, 5, 0x7F, 6)
+            emu.run(20)
+            emu.write(address + CONST["CAR_WEAR"] + 1, CONST["TYRE_LIFE"] - 2)
+            cls.nearly = []
+            for _ in range(600):
+                emu.run(1)
+                cls.nearly.append(cars()[0])
             emu.restore(waiting)                    # practice: no tyres
             press(emu, 5, 0x7F, 6)
             emu.write("race_laps", CONST["PRACTICE"])
@@ -1353,7 +1374,7 @@ class Tyres(unittest.TestCase):
                     else:                           # the last frame of the arc may wear too
                         self.assertIn(b.wear - a.wear, (0, self.rate[b.tyre] + signed(b.hard)), f"car {c} frame {n}")
                     if b.wear != a.wear:
-                        self.assertEqual(signed(b.grip), self.grip[b.tyre] - (b.wear >> 8), f"car {c} frame {n}")
+                        self.assertEqual(signed(b.grip), grip_of(self.grip[b.tyre], b.wear), f"car {c} frame {n}")
             self.assertGreater(worn, 1000)
 
     def test_worn_tyres_take_corners_slower(self):
@@ -1398,7 +1419,31 @@ class Tyres(unittest.TestCase):
     def test_wear_has_an_end(self):
         car, _ = self.worn
         self.assertEqual(car.wear, CONST["TYRE_LIFE"] * 256)
-        self.assertEqual(signed(car.grip), self.grip[car.tyre] - CONST["TYRE_LIFE"])
+        self.assertEqual(signed(car.grip), CONST["GRIP_DEAD"])
+
+    def test_a_nearly_worn_tyre_is_never_worse_than_a_worn_out_one(self):
+        seen = {(c.wear >> 8, signed(c.grip)) for c in self.nearly
+                if c.tyre == CONST["TYRE_H"] and not c.pit and c.wear & 0xFF and c.wear >> 8 >= CONST["TYRE_LIFE"] - 2}
+        self.assertTrue(seen, "it wore")
+        self.assertEqual({grip for _, grip in seen}, {CONST["GRIP_DEAD"]}, "3 - 14 would be -11")
+
+    def test_the_grip_moves_the_top_speed(self):
+        """Half the grip of its tyres is added to the top speed of a car, rounded down."""
+        seen = set()
+        for run, _ in self.races.values():
+            for c in range(CARS):
+                for a, b in zip(run, run[1:]):
+                    a, b = a[c], b[c]
+                    if a.pit or b.pit or b.place or not b.fuel:
+                        continue
+                    # form, grip and slipstream may change in the frame after the speed is set
+                    want = {max(CONST["MIN_SPEED"], b.max + signed(f) + signed(b.push) + signed(b.drag)
+                                + (signed(g) >> 1) + slip)
+                            for f in (a.form, b.form) for g in (a.grip, b.grip)
+                            for slip in ((CONST["SLIP_GAIN"],) if a.slip > 1 and b.slip else (0, CONST["SLIP_GAIN"]))}
+                    self.assertIn(b.top, want, f"car {c}")
+                    seen.add(signed(b.grip) >> 1)
+        self.assertGreater(len(seen), 4, "new and worn tyres")
 
     def test_panel_shows_the_wear(self):
         scenes = [scene for _, scene in self.races.values()] + [self.low, self.worn]
@@ -1413,6 +1458,15 @@ class Tyres(unittest.TestCase):
         seen = max(b[c].speed for a, b in zip(self.practice, self.practice[1:]) for c in range(CARS)
                    if a[c].wp == 6 and b[c].wp == 7)
         self.assertEqual(seen, self.speeds[6])
+        worn = 0
+        for a, b in zip(self.practice, self.practice[1:]):
+            for before, car in zip(a, b):
+                if car.pit or car.slip or before.slip or before.form != car.form:
+                    continue
+                self.assertEqual(car.top, max(CONST["MIN_SPEED"],
+                                              car.max + signed(car.form) + signed(car.push) + signed(car.drag)))
+                worn += signed(car.grip) >> 1 != 0
+        self.assertGreater(worn, 100, "with a grip that would move it")
 
     def test_new_race_new_tyres(self):
         for c in self.fresh:
@@ -2146,13 +2200,13 @@ class Strategy(unittest.TestCase):
         for (state, screen), tyre in zip(self.tyres, (2, 0, 1, 0)):
             self.assertEqual(state[3], tyre)
             self.assertEqual(self.row(screen, state, 1, CONST["MENU_VALUE_X"], 8), ("SOFT", "MEDIUM", "HARD")[tyre])
-            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR1_X"], 6), self.tables["grip"][tyre])
+            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR1_X"], 6), self.tables["grip"][tyre] // 2)
             self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR2_X"], 6), CONST["WEAR_SCALE"] - self.tables["rate"][tyre])
 
     def test_every_value_fits_its_bar(self):
         for k in range(3):
             speed, corner = self.tables["aero"][2 * k:2 * k + 2]
-            for level, width in ((self.tables["grip"][k], 6), (CONST["WEAR_SCALE"] - self.tables["rate"][k], 6),
+            for level, width in ((self.tables["grip"][k] // 2, 6), (CONST["WEAR_SCALE"] - self.tables["rate"][k], 6),
                                  (CONST["SPEED_SCALE"] + speed, 2 * CONST["SPEED_SCALE"] - 1),
                                  (CONST["CORNER_SCALE"] + corner, 2 * CONST["CORNER_SCALE"] - 1)):
                 self.assertTrue(0 <= level <= width, (k, level, width))

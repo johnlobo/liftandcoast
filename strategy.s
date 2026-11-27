@@ -114,7 +114,8 @@ tyre_set::
     ret
 
 ;; Wear the tyres of the car of IX, in the arc of a corner: every 256 units cost one
-;; sixteenth of a step of grip. Modified: AF,B,DE,HL
+;; sixteenth of a step of grip, never below GRIP_DEAD,
+;; and the last one takes it there. Modified: AF,B,DE,HL
 tyre_wear::
     ld a, CAR_TYRE(ix)
     ld hl, #tyre_rate
@@ -132,11 +133,20 @@ tyre_wear::
 _tw_store:
     ld CAR_WEAR(ix), l
     ld CAR_WEAR+1(ix), h
+    ld a, h
+    cp #TYRE_LIFE                ;; worn out: the same poor grip on every compound
+    ld a, #GRIP_DEAD
+    jr nc, _tw_grip
     ld b, h
     ld a, CAR_TYRE(ix)
     ld hl, #tyre_grip
     call table_get
     sub b
+    jp p, _tw_grip
+    cp #GRIP_DEAD                ;; both negative: never worse than worn out
+    jr nc, _tw_grip
+    ld a, #GRIP_DEAD
+_tw_grip:
     ld CAR_GRIP(ix), a
     ret
 

@@ -8,8 +8,9 @@ circuito, neumático y aero, y enseña lo que llevan los rivales; espacio o disp
 valiendo los atajos: izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza (el instante cambia el azar).
 En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `tables.s`):
 más punta y más consumo, o levantar antes y gastar menos. Antes de salir, arriba y abajo eligen neumático
-(`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`). Se desgastan en las curvas, más con `PUSH`, y cada
-256 unidades restan un dieciseisavo a la velocidad de curva. Los rivales sortean el suyo. Con `A` (o el botón 2 del joystick) eliges la aerodinámica antes de salir: `S` más punta en
+(`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`). El agarre se suma a la velocidad de curva y su mitad
+a la punta. Se desgastan en las curvas, más con `PUSH`, y cada 256 unidades restan uno al agarre; con la barra vacía la
+goma está muerta y cualquier compuesto cae a `GRIP_DEAD`, el peor agarre posible. Los rivales sortean el suyo. Con `A` (o el botón 2 del joystick) eliges la aerodinámica antes de salir: `S` más punta en
 recta y menos agarre en curva, `C` al revés, `M` neutra (`aero_table`); los rivales también la sortean.
 Box: en carrera, abajo lo pide o lo anula y arriba elige las gomas que te pondrán. Se entra desde el carril derecho de la
 recta de meta (el coche va solo hacia él), hay un garaje por equipo y al salir se cede el paso. Parar es obligatorio: quien
@@ -67,6 +68,12 @@ Tu código se reparte por funcionalidad (constantes, macros y `.globl` en `commo
 | `car.s` | conducción: trayectoria, lift and coast, velocidad máxima, movimiento |
 | `pit.s` | calle de boxes y máquina de estados de la parada |
 | `traffic.s` | adelantamientos, cambios de carril, rebufo, ritmo de los de delante |
+
+## Medir las decisiones del jugador
+
+`scripts/levers.py [carreras]` conduce las mismas carreras cambiando una sola decisión (gomas, aero, vuelta de parada,
+empuje) y los perfiles `expert` y `poor`; `--grid` recorre las 27 combinaciones de gomas y parada, y
+`--set tyre_grip+0=12` prueba una tabla sin compilar. `scripts/balance.py` compara a los coches entre sí.
 
 Un fichero nuevo se añade a `game_sources` de `glasnost.manifest.json`. Lo que otro fichero
 necesite de él se declara con `::` en la etiqueta y `.globl` en `common.inc`. `jr` y `djnz` no

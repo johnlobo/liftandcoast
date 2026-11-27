@@ -13,7 +13,7 @@ circuits::
     .dw circuit_4
 
 circuit_0:
-    .dw circuit_0_boxes, circuit_0_corners, circuit_0_name, 29100
+    .dw circuit_0_boxes, circuit_0_corners, circuit_0_name, 30000
     .db 12, 5, 8, 40
     .db 20, 60, 29, 35, 42, 48
     .db 8, 19, 19, 59, 59, 70, 70, 8, 0, 0, 0, 0, 0, 0, 0, 0
@@ -70,7 +70,7 @@ circuit_0_corners:
 circuit_0_name: .asciz "     LA U    "
 
 circuit_1:
-    .dw circuit_1_boxes, circuit_1_corners, circuit_1_name, 25700
+    .dw circuit_1_boxes, circuit_1_corners, circuit_1_name, 26500
     .db 12, 5, 10, 40
     .db 20, 60, 29, 35, 42, 48
     .db 8, 19, 19, 42, 42, 53, 53, 70, 70, 8, 0, 0, 0, 0, 0, 0
@@ -132,8 +132,8 @@ circuit_1_corners:
 circuit_1_name: .asciz "  SERPIENTE  "
 
 circuit_2:
-    .dw circuit_2_boxes, circuit_2_corners, circuit_2_name, 30000
-    .db 12, 5, 4, 40
+    .dw circuit_2_boxes, circuit_2_corners, circuit_2_name, 30900
+    .db 12, 6, 4, 40
     .db 20, 60, 29, 35, 42, 48
     .db 8, 70, 70, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     .db 5, 73, 73, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -177,7 +177,7 @@ circuit_2_corners:
 circuit_2_name: .asciz "    OVALO    "
 
 circuit_3:
-    .dw circuit_3_boxes, circuit_3_corners, circuit_3_name, 25300
+    .dw circuit_3_boxes, circuit_3_corners, circuit_3_name, 26100
     .db 12, 5, 10, 48
     .db 31, 66, 39, 44, 50, 55
     .db 25, 8, 8, 36, 36, 59, 59, 70, 70, 25, 0, 0, 0, 0, 0, 0
@@ -240,7 +240,7 @@ circuit_3_corners:
 circuit_3_name: .asciz "    ZIGZAG   "
 
 circuit_4:
-    .dw circuit_4_boxes, circuit_4_corners, circuit_4_name, 25700
+    .dw circuit_4_boxes, circuit_4_corners, circuit_4_name, 26500
     .db 12, 5, 10, 31
     .db 14, 49, 22, 27, 33, 38
     .db 8, 19, 19, 42, 42, 70, 70, 53, 53, 8, 0, 0, 0, 0, 0, 0

@@ -250,9 +250,10 @@ _md_choice:
     ld hl, #menu_grip
     ld b, #MENU_VALUE_X
     call menu_under
-    ld a, (tyre_choice)          ;; grip: that added to the speed of the corners
+    ld a, (tyre_choice)          ;; grip of new tyres, halved to fit the bar
     ld hl, #tyre_grip
     call table_get
+    srl a
     ld bc, #(MENU_BAR1_X * 256 + 6)
     call menu_bar
     ld hl, #menu_life
