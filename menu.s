@@ -228,6 +228,10 @@ _md_name:
     ld hl, (circuit_name)
     ld b, #MENU_VALUE_X
     call menu_at
+    ld a, (circuit_number)       ;; its shape
+    ld hl, #circuit_maps
+    call res_pick
+    call boxes_draw
     ld a, (circuit_laps)
     ld hl, #menu_text
     call two_digits
@@ -235,13 +239,14 @@ _md_name:
     ld (menu_text + 2), a
     ld hl, #menu_text
     ld b, #MENU_LAPS_X
-    call menu_at
+    call menu_under
     ld hl, #menu_laps
     ld b, #(MENU_LAPS_X + 6)
-    jp menu_at
+    jp menu_under
 _md_choice:
     dec a
     jr nz, _md_aero
+    call menu_icon
     ld a, (tyre_choice)
     ld hl, #menu_tyres
     call res_pick
@@ -285,6 +290,27 @@ _md_aero:
     add a, #CORNER_SCALE
     ld bc, #(MENU_BAR2_X * 256 + CORNER_SCALE * 2 - 1)
     jr menu_bar
+
+;; The icon of the chosen tyres, on the ground of the row. Modified: AF,BC,DE,HL
+menu_icon:
+    ld a, (menu_y)
+    dec a
+    ld l, a
+    ld h, #0
+    ld c, #MENU_ICON_X
+    call fwk_video_get_ptr
+    push hl
+    ld a, (res_ground)
+    or a
+    ld a, (tyre_choice)
+    jr z, _mi_plain
+    add a, #TYRES                ;; those on the band of the cursor
+_mi_plain:
+    ld hl, #tyre_icons
+    call res_pick
+    pop de
+    ld bc, #(MENU_ICON_H * 256 + MENU_ICON_W)
+    jp cpct_drawSprite_asm
 
 ;; Out: E, D = the entry of aero_table of the chosen one. Modified: AF,HL
 menu_aero_entry:

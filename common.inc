@@ -262,7 +262,7 @@ TRAIL_CLEAR = 40                 ;; lines past the start of a straight before it
 TRAIL_BLINK = 8                  ;; bit of the frame count
 TRAIL_LEFT_BYTE = 0xAE           ;; white (pen 15) left pixel, asphalt right one
 TRAIL_RIGHT_BYTE = 0x5D          ;; and the other way round
-SLOW_EVERY = 5                   ;; the race moves in 4 of every 5 frames: a fifth slower, same rules
+SLOW_EVERY = 3                   ;; the race moves in 2 of every 3 frames: a third slower, same rules
 RAND_SEED = 0x5A
 RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
 RAND_STEPS = 3
@@ -379,7 +379,12 @@ MENU_LINE2 = 11
 MENU_BAR_H = 7
 MENU_NAME_X = 4
 MENU_VALUE_X = 22
-MENU_LAPS_X = 56
+MENU_LAPS_X = 22                 ;; on the second line of the row
+MENU_MAP_X = 58                  ;; as MAP_X, MAP_Y of scripts/gen_circuits.py
+MENU_MAP_Y = 21
+MENU_ICON_X = 14                 ;; the tyre of the row of the tyres, a line above it
+MENU_ICON_W = 6                  ;; as W, H of scripts/gen_tyres.py
+MENU_ICON_H = 22
 MENU_BAR1_X = 36
 MENU_LABEL2_X = 50
 MENU_BAR2_X = 64
@@ -500,7 +505,7 @@ DIR_WEST = 12                    ;; N and W decrease a coordinate, E and S incre
 .globl car_along, overtake, traffic   ;; traffic.s
 .globl trail_erase, trail_draw   ;; trail.s
 .globl trails, trail_ptr, trail_x, trail_y
-.globl slow_every, slow_left, no_wait
+.globl slow_every, slow_left, no_wait, circuit_maps, tyre_icons
 .globl tyre_order, tyre_bars
 .globl race_clock, results, res_by_place, result_start, result_tick, result_lap   ;; result.s
 .globl result_flag, result_key, result_show

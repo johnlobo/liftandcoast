@@ -36,6 +36,11 @@ CIRCUITS = [
 ]
 
 
+# Map of the strategy screen: where it starts, bytes between columns of the grid, lines between its rows
+# and lines of a horizontal stroke (a vertical one is a byte wide)
+MAP_X, MAP_Y, MAP_COL, MAP_ROW, MAP_LINE = 58, 21, 4, 9, 3
+
+
 def sign(v):
     return (v > 0) - (v < 0)
 
@@ -102,6 +107,15 @@ class Circuit:
             out.append((place - 1, y - 12, 4, 2, f"TEAM_{car}"))
         return out
 
+    def map_boxes(self):
+        """The shape of the circuit, small: a stroke for each straight."""
+        out = []
+        for a, b in zip(self.nodes[-1:] + self.nodes, self.nodes):
+            x0, x1 = sorted((MAP_X + MAP_COL * a[0], MAP_X + MAP_COL * b[0]))
+            y0, y1 = sorted((MAP_Y + MAP_ROW * a[1], MAP_Y + MAP_ROW * b[1]))
+            out.append((x0, y0, x1 - x0 + 1, y1 - y0 + MAP_LINE, "TEXT_BYTE"))
+        return out
+
     def corners(self):
         outer, inner = [], []
         n = len(self.nodes)
@@ -131,7 +145,9 @@ class Circuit:
         out += [f"    CORNER_{kind} {x}, {y}, {q}" for kind, x, y, q in self.corners()]
         out += [f"    CORNER {self.pit_x + 4}, {ROWS[-1] - 16}, NE, RAMP_W, RAMP_H, game_ramp",
                 f"    CORNER {self.pit_x + self.pit - 4}, {ROWS[-1] - 16}, NW, RAMP_W, RAMP_H, game_ramp",
-                "    .db TRACK_END", f'circuit_{k}_name: .asciz "{self.name.center(13)}"', ""]
+                "    .db TRACK_END", f'circuit_{k}_name: .asciz "{self.name.center(13)}"', f"circuit_{k}_map:"]
+        out += [f"    PANEL_BOX {x}, {y}, {w}, {h}, {b}" for x, y, w, h, b in self.map_boxes()]
+        out += ["    .db PANEL_END", ""]
         return out
 
 
@@ -143,7 +159,8 @@ def main():
     assert len(CIRCUITS) <= 14                # HUD_NAME + number must not reach HUD_PRESS
     out = [";; Written by scripts/gen_circuits.py: do not edit.", ".module game_circuits", '.include "common.inc"',
            "", ".area _CODE", "", "circuits_count:: .db %d" % len(CIRCUITS), "circuits::"]
-    out += [f"    .dw circuit_{k}" for k in range(len(CIRCUITS))] + [""]
+    out += [f"    .dw circuit_{k}" for k in range(len(CIRCUITS))]
+    out += ["circuit_maps::"] + [f"    .dw circuit_{k}_map" for k in range(len(CIRCUITS))] + [""]
     for k, circuit in enumerate(circuits()):
         out += circuit.asm(k)
     (PROJECT / "circuits.s").write_text("\n".join(out))

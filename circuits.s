@@ -11,6 +11,12 @@ circuits::
     .dw circuit_2
     .dw circuit_3
     .dw circuit_4
+circuit_maps::
+    .dw circuit_0_map
+    .dw circuit_1_map
+    .dw circuit_2_map
+    .dw circuit_3_map
+    .dw circuit_4_map
 
 circuit_0:
     .dw circuit_0_boxes, circuit_0_corners, circuit_0_name, 30000
@@ -68,6 +74,16 @@ circuit_0_corners:
     CORNER 56, 108, NW, RAMP_W, RAMP_H, game_ramp
     .db TRACK_END
 circuit_0_name: .asciz "     LA U    "
+circuit_0_map:
+    PANEL_BOX 58, 21, 1, 21, TEXT_BYTE
+    PANEL_BOX 58, 21, 5, 3, TEXT_BYTE
+    PANEL_BOX 62, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 62, 30, 9, 3, TEXT_BYTE
+    PANEL_BOX 70, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 70, 21, 5, 3, TEXT_BYTE
+    PANEL_BOX 74, 21, 1, 21, TEXT_BYTE
+    PANEL_BOX 58, 39, 17, 3, TEXT_BYTE
+    .db PANEL_END
 
 circuit_1:
     .dw circuit_1_boxes, circuit_1_corners, circuit_1_name, 26500
@@ -130,6 +146,18 @@ circuit_1_corners:
     CORNER 56, 108, NW, RAMP_W, RAMP_H, game_ramp
     .db TRACK_END
 circuit_1_name: .asciz "  SERPIENTE  "
+circuit_1_map:
+    PANEL_BOX 58, 21, 1, 21, TEXT_BYTE
+    PANEL_BOX 58, 21, 5, 3, TEXT_BYTE
+    PANEL_BOX 62, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 62, 30, 5, 3, TEXT_BYTE
+    PANEL_BOX 66, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 66, 21, 5, 3, TEXT_BYTE
+    PANEL_BOX 70, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 70, 30, 5, 3, TEXT_BYTE
+    PANEL_BOX 74, 30, 1, 12, TEXT_BYTE
+    PANEL_BOX 58, 39, 17, 3, TEXT_BYTE
+    .db PANEL_END
 
 circuit_2:
     .dw circuit_2_boxes, circuit_2_corners, circuit_2_name, 30900
@@ -175,6 +203,12 @@ circuit_2_corners:
     CORNER 56, 108, NW, RAMP_W, RAMP_H, game_ramp
     .db TRACK_END
 circuit_2_name: .asciz "    OVALO    "
+circuit_2_map:
+    PANEL_BOX 58, 21, 1, 21, TEXT_BYTE
+    PANEL_BOX 58, 21, 17, 3, TEXT_BYTE
+    PANEL_BOX 74, 21, 1, 21, TEXT_BYTE
+    PANEL_BOX 58, 39, 17, 3, TEXT_BYTE
+    .db PANEL_END
 
 circuit_3:
     .dw circuit_3_boxes, circuit_3_corners, circuit_3_name, 26100
@@ -238,6 +272,18 @@ circuit_3_corners:
     CORNER 62, 108, NW, RAMP_W, RAMP_H, game_ramp
     .db TRACK_END
 circuit_3_name: .asciz "    ZIGZAG   "
+circuit_3_map:
+    PANEL_BOX 62, 30, 1, 12, TEXT_BYTE
+    PANEL_BOX 58, 30, 5, 3, TEXT_BYTE
+    PANEL_BOX 58, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 58, 21, 9, 3, TEXT_BYTE
+    PANEL_BOX 66, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 66, 30, 5, 3, TEXT_BYTE
+    PANEL_BOX 70, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 70, 21, 5, 3, TEXT_BYTE
+    PANEL_BOX 74, 21, 1, 21, TEXT_BYTE
+    PANEL_BOX 62, 39, 13, 3, TEXT_BYTE
+    .db PANEL_END
 
 circuit_4:
     .dw circuit_4_boxes, circuit_4_corners, circuit_4_name, 26500
@@ -301,3 +347,15 @@ circuit_4_corners:
     CORNER 45, 108, NW, RAMP_W, RAMP_H, game_ramp
     .db TRACK_END
 circuit_4_name: .asciz "  HORQUILLAS "
+circuit_4_map:
+    PANEL_BOX 58, 21, 1, 21, TEXT_BYTE
+    PANEL_BOX 58, 21, 5, 3, TEXT_BYTE
+    PANEL_BOX 62, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 62, 30, 5, 3, TEXT_BYTE
+    PANEL_BOX 66, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 66, 21, 9, 3, TEXT_BYTE
+    PANEL_BOX 74, 21, 1, 12, TEXT_BYTE
+    PANEL_BOX 70, 30, 5, 3, TEXT_BYTE
+    PANEL_BOX 70, 30, 1, 12, TEXT_BYTE
+    PANEL_BOX 58, 39, 13, 3, TEXT_BYTE
+    .db PANEL_END

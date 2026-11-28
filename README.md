@@ -18,7 +18,10 @@ Box: en carrera, abajo lo pide o lo anula y arriba elige las gomas que te pondr�
 recta de meta (el coche va solo hacia él), hay un garaje por equipo y al salir se cede el paso. Parar es obligatorio: quien
 no para (y corre por tanto con un solo compuesto) se clasifica detrás de los que sí. Se cierra cuando el líder empieza la última vuelta. Los estados están en
 `pit_drive`.
-En el juego la carrera se salta un fotograma de cada `SLOW_EVERY` (5): va un quinto más despacio con las mismas reglas.
+La pantalla de estrategia dibuja la forma del circuito (`scripts/gen_circuits.py`) y el neumático elegido con su color,
+`S` rojo, `M` amarillo, `H` blanco (`tyres.s`, escrito por `scripts/gen_tyres.py`).
+
+En el juego la carrera se salta un fotograma de cada `SLOW_EVERY` (3): va un tercio más despacio con las mismas reglas.
 Los tests y las medidas lo apagan (`slow_every`), y los tiempos del resultado cuentan fotogramas de juego.
 El coche rojo, el del jugador, sale último. Las velocidades van en dieciseisavos de paso (`SPEED_STEP`), para que una
 mejora pueda valer unos pocos puntos: la forma de cada vuelta es `FORM_STEP` y el rebufo, mucho más, `SLIP_GAIN` sobre

@@ -38,6 +38,7 @@
     "traffic.s",
     "trail.s",
     "circuits.s",
+    "tyres.s",
     "common.inc",
     "generated/project.inc",
     "assets/generated/assets.inc"

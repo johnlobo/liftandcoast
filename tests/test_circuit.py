@@ -27,6 +27,7 @@ CONST = {k: int(v, 0) for k, v in re.findall(
     r"^([A-Z_0-9]+) *= *(0x[0-9A-Fa-f]+|-?\d+)", (PROJECT / "common.inc").read_text(), re.M)}
 sys.path.insert(0, str(PROJECT / "scripts"))
 import gen_circuits  # noqa: E402
+import gen_tyres  # noqa: E402
 CIRCUITS = gen_circuits.circuits()
 CARS, SIZE, STRIDE = CONST["CAR_COUNT"], CONST["CAR_SIZE"], CONST["WP_MAX"]
 WAYPOINTS = len(CIRCUITS[0].nodes)              # of the first circuit, the one of the long suite
@@ -158,6 +159,13 @@ def press(emu, row, mask, frames=4):
     emu.key(row, mask, True)
     emu.run(frames)
     emu.key(row, mask, False)
+
+
+def start_race(emu, seed=1):
+    """The key that starts the race, and the same race whatever the moment of it: for the tests that
+    compare what cars do in traffic, which not every race shows."""
+    press(emu, 5, 0x7F, 6)
+    emu.write("rand", seed)
 
 
 def choose(emu, number):
@@ -1245,14 +1253,15 @@ class Trail(unittest.TestCase):
 @unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
 class Pace(unittest.TestCase):
     """As played: the race stands still one frame in SLOW_EVERY."""
-    def test_the_race_moves_in_four_of_every_five_frames(self):
+    def test_the_race_stands_still_one_frame_in_slow_every(self):
         from bluepixel_adapter import BluePixel
         with BluePixel(HEADLESS, ROMS) as emu:
             boot(emu)
             press(emu, 5, 0x7F, 6)
             emu.run(20)
             clock = lambda: int.from_bytes(bytes(emu.read("race_clock", 2)), "little")
-            for slow, frames in ((0, 500), (CONST["SLOW_EVERY"], 400)):
+            every = CONST["SLOW_EVERY"]
+            for slow, frames in ((0, 500), (every, 500 * (every - 1) // every)):
                 emu.write("slow_every", slow)
                 emu.write("slow_left", CONST["SLOW_EVERY"])
                 before = clock()
@@ -1292,7 +1301,7 @@ class Pace(unittest.TestCase):
     def test_the_game_ships_slow(self):
         data = (PROJECT / "data.s").read_text()
         self.assertIn("slow_every:: .db SLOW_EVERY", data)
-        self.assertEqual(CONST["SLOW_EVERY"], 5)
+        self.assertEqual(CONST["SLOW_EVERY"], 3)
 
 
 class Geometry(unittest.TestCase):
@@ -1307,6 +1316,18 @@ class Geometry(unittest.TestCase):
                          [gen_circuits.lane_coordinate(gen_circuits.WEST, (0, len(gen_circuits.ROWS) - 1), lanes[n])
                           for _, n in grid])
         self.assertEqual(len(grid), CARS)
+
+    def test_generated_sources_are_current(self):
+        self.assertEqual((PROJECT / "tyres.s").read_text(), gen_tyres.source())
+        self.assertEqual((CONST["MENU_MAP_X"], CONST["MENU_MAP_Y"]), (gen_circuits.MAP_X, gen_circuits.MAP_Y))
+        self.assertEqual((CONST["MENU_ICON_W"], CONST["MENU_ICON_H"]), (gen_tyres.W // 2, gen_tyres.H))
+        text = (PROJECT / "circuits.s").read_text()
+        for circuit in CIRCUITS:
+            for x, y, w, h, byte in circuit.map_boxes():
+                self.assertIn(f"PANEL_BOX {x}, {y}, {w}, {h}, {byte}", text)
+                self.assertTrue(x + w <= 80 and CONST["MENU_ROW_Y"] - 2 <= y
+                                and y + h <= CONST["MENU_ROW_Y"] - 2 + CONST["MENU_BAND_H"], (circuit.name, x, y, w, h))
+        self.assertEqual(len({tuple(c.map_boxes()) for c in CIRCUITS}), len(CIRCUITS))
 
     def test_tables(self):
         self.assertEqual((STRIDE, CONST["CAR_W"], CONST["CAR_H"]), (gen_circuits.WP_MAX, 2, 8))
@@ -1390,7 +1411,7 @@ class Push(unittest.TestCase):
             cls.burn = emu.read("burn_rate", 17)
             cls.table = [[b - 256 if b > 127 else b for b in table[4 * k:4 * k + 4]] for k in range(3)]
             cls.before = (mode(), cars()[0])
-            press(emu, 5, 0x7F, 6)
+            start_race(emu)
             cls.start = emu.save()
             emu.run(60)
             cls.steps = [(mode(), cars(), boxes())]
@@ -1575,7 +1596,7 @@ class Tyres(unittest.TestCase):
                         break
                     press(emu, *down)
                     emu.run(20)
-                press(emu, 5, 0x7F, 6)
+                start_race(emu)
                 run = []
                 while len(run) < 3500:
                     emu.run(1)
@@ -1589,14 +1610,14 @@ class Tyres(unittest.TestCase):
                 emu.run(5)
                 cls.seeds.add(emu.read("rand", 1)[0])
             emu.restore(waiting)                    # pushing wears more
-            press(emu, 5, 0x7F, 6)
+            start_race(emu)
             press(emu, *right)
             cls.hard = []
             for _ in range(800):
                 emu.run(1)
                 cls.hard.append(cars())
             emu.restore(waiting)                    # the cap, and an almost worn bar
-            press(emu, 5, 0x7F, 6)
+            start_race(emu)
             emu.run(20)
             emu.write(address + CONST["CAR_WEAR"] + 1, CONST["TYRE_LIFE"] - 1)
             emu.write(address + CONST["CAR_WEAR"], 250)
@@ -1610,7 +1631,7 @@ class Tyres(unittest.TestCase):
                     break
                 press(emu, *down)
                 emu.run(20)
-            press(emu, 5, 0x7F, 6)
+            start_race(emu)
             emu.run(20)
             emu.write(address + CONST["CAR_WEAR"] + 1, CONST["TYRE_LIFE"] - 2)
             grips = int(re.search(r"^DEF tyre_grip (0x[0-9A-Fa-f]+)",
@@ -1621,7 +1642,7 @@ class Tyres(unittest.TestCase):
                 emu.run(1)
                 cls.nearly.append(cars()[0])
             emu.restore(waiting)                    # practice: no tyres
-            press(emu, 5, 0x7F, 6)
+            start_race(emu)
             emu.write("race_laps", CONST["PRACTICE"])
             for c in range(CARS):
                 emu.write(address + c * SIZE + CONST["CAR_WEAR"] + 1, 15)
@@ -2506,7 +2527,8 @@ class Strategy(unittest.TestCase):
             self.assertEqual(state[2], number)
             name = self.row(screen, state, 0, CONST["MENU_VALUE_X"], 13)
             self.assertEqual(name.strip(), zeros(CIRCUITS[number].name))
-            self.assertEqual(self.row(screen, state, 0, CONST["MENU_LAPS_X"], 2), zeros(str(CIRCUITS[number].laps)))
+            self.assertEqual(self.row(screen, state, 0, CONST["MENU_LAPS_X"], 2, CONST["MENU_LINE2"]),
+                             zeros(str(CIRCUITS[number].laps)))
         self.assertEqual(self.same_picks, self.first[2], "the lots do not change with the circuit")
 
     def test_tyres_and_their_bars(self):
@@ -2515,6 +2537,33 @@ class Strategy(unittest.TestCase):
             self.assertEqual(self.row(screen, state, 1, CONST["MENU_VALUE_X"], 8), ("SOFT", "MEDIUM", "HARD")[tyre])
             self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR1_X"], 6), self.tables["bars"][tyre])
             self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR2_X"], 6), self.tables["bars"][3 + tyre])
+
+    def check_map(self, screen, state, number):
+        """The band of the circuit has its map, and nothing else where the maps go."""
+        ground = CONST["PANEL_LINE"] if state[1] == 0 else 0
+        left, top = CONST["MENU_MAP_X"], CONST["MENU_ROW_Y"] - 2
+        want = [[ground] * (80 - left) for _ in range(CONST["MENU_BAND_H"])]
+        for x, y, w, h, _ in CIRCUITS[number].map_boxes():
+            for line in range(y, y + h):
+                want[line - top][x - left:x - left + w] = [CONST["TEXT_BYTE"]] * w
+        self.assertEqual([list(screen[top + n][left:80]) for n in range(len(want))], want, number)
+
+    def test_the_circuit_shows_its_shape(self):
+        for state, screen in [self.first[:2]] + self.circuits:
+            self.check_map(screen, state, state[2])
+        state, screen = self.tyres[0]                        # without the cursor too
+        self.check_map(screen, state, state[2])
+
+    def test_the_tyre_shows_its_icon(self):
+        x, w = CONST["MENU_ICON_X"], CONST["MENU_ICON_W"]
+        y = CONST["MENU_ROW_Y"] + CONST["MENU_ROW_H"] - 1
+        grounds = [gen_tyres.pen_of(CONST[n]) for n in ("GRASS_BYTE", "PANEL_LINE")]
+        shown = [(state, screen) for state, screen in self.tyres] + [self.first[:2], self.aeros[0]]
+        self.assertEqual({(s[3], s[1] == 1) for s, _ in shown} >= {(0, True), (1, True), (2, True), (1, False)}, True)
+        for state, screen in shown:
+            want = gen_tyres.icon("SMH"[state[3]], grounds[state[1] == 1])
+            self.assertEqual([b for n in range(CONST["MENU_ICON_H"]) for b in screen[y + n][x:x + w]], want,
+                             (state[3], state[1]))
 
     def test_every_value_fits_its_bar(self):
         for k in range(3):
