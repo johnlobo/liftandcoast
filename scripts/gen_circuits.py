@@ -38,7 +38,7 @@ CIRCUITS = [
 
 # Map of the strategy screen: where it starts, bytes between columns of the grid, lines between its rows
 # and lines of a horizontal stroke (a vertical one is a byte wide)
-MAP_X, MAP_Y, MAP_COL, MAP_ROW, MAP_LINE = 58, 21, 4, 9, 3
+MAP_X, MAP_Y, MAP_COL, MAP_ROW, MAP_LINE = 60, 21, 3, 10, 3
 
 
 def sign(v):

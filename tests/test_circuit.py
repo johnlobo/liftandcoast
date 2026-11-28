@@ -162,8 +162,8 @@ def press(emu, row, mask, frames=4):
 
 
 def start_race(emu, seed=1):
-    """The key that starts the race, and the same race whatever the moment of it: for the tests that
-    compare what cars do in traffic, which not every race shows."""
+    """The key that starts the race, then the same seed whatever the moment of the key, which would
+    otherwise change it: for the tests that compare what cars do in traffic, which not every race shows."""
     press(emu, 5, 0x7F, 6)
     emu.write("rand", seed)
 
@@ -1328,6 +1328,13 @@ class Geometry(unittest.TestCase):
                 self.assertTrue(x + w <= 80 and CONST["MENU_ROW_Y"] - 2 <= y
                                 and y + h <= CONST["MENU_ROW_Y"] - 2 + CONST["MENU_BAND_H"], (circuit.name, x, y, w, h))
         self.assertEqual(len({tuple(c.map_boxes()) for c in CIRCUITS}), len(CIRCUITS))
+
+    def test_the_map_keeps_the_proportions_of_the_track(self):
+        def cell(columns, rows):                 # width over height on screen: a byte is as wide as X_LINES lines
+            return (columns[-1] - columns[0]) / (len(columns) - 1) * X_LINES / ((rows[-1] - rows[0]) / (len(rows) - 1))
+        real = cell(gen_circuits.COLUMNS, gen_circuits.ROWS)
+        shown = gen_circuits.MAP_COL * X_LINES / gen_circuits.MAP_ROW
+        self.assertAlmostEqual(shown / real, 1, delta=.15)
 
     def test_tables(self):
         self.assertEqual((STRIDE, CONST["CAR_W"], CONST["CAR_H"]), (gen_circuits.WP_MAX, 2, 8))
