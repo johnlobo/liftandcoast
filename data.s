@@ -8,6 +8,7 @@ cars:: .ds CAR_COUNT * CAR_SIZE  ;; copied from grid at the start of a race
 trails:: .ds CAR_COUNT * TRAIL_SIZE ;; of each car: 1 while its trail is on screen, x, y
 slow_every:: .db SLOW_EVERY       ;; 0: every frame (the tests)
 slow_left:: .db SLOW_EVERY
+no_wait:: .db 0                      ;; not 0: do not wait for the screen, to measure races faster
 trail_ptr:: .dw 0                 ;; record of the car being looked at
 trail_x:: .db 0                   ;; and where its trail goes
 trail_y:: .db 0

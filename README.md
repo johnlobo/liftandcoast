@@ -85,6 +85,16 @@ Tu código se reparte por funcionalidad (constantes, macros y `.globl` en `commo
 empuje) y los perfiles `expert` y `poor`; `--grid` recorre las 18 combinaciones legales de gomas y parada, y
 `--set tyre_grip+0=12` prueba una tabla sin compilar. `scripts/balance.py` compara a los coches entre sí.
 
+`levers.py` no espera al barrido de pantalla (`no_wait` en RAM): la carrera es la misma, fotograma a fotograma, y sale
+en unos dos tercios del tiempo. `--screen` mide como se juega; las órdenes que el script da en carrera llegan en otro
+instante en cada modo, así que dos tablas solo se comparan si son del mismo. Para ir antes al grano: primero todas las
+variantes con pocas carreras (`levers.py 4 --grid`) y luego muchas solo para las finalistas (`levers.py 24 --only ...`).
+
+## Pruebas
+
+`../../bin/glasnost build && scripts/run_tests.py` corre cada clase de `tests/test_circuit.py` en un proceso, tantos a la
+vez como núcleos (unos 3 minutos con 4, frente a 8 en serie). `scripts/run_tests.py Tyres Pit` corre solo esas.
+
 Un fichero nuevo se añade a `game_sources` de `glasnost.manifest.json`. Lo que otro fichero
 necesite de él se declara con `::` en la etiqueta y `.globl` en `common.inc`. `jr` y `djnz` no
 cruzan ficheros: usa `jp` o `call`. Lo que escribe `glasnost`

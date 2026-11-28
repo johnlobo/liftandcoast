@@ -1259,6 +1259,36 @@ class Pace(unittest.TestCase):
                 emu.run(500)
                 self.assertAlmostEqual(clock() - before, frames, delta=3, msg=f"slow_every {slow}")
 
+    def test_not_waiting_for_the_screen_is_the_same_race(self):
+        from bluepixel_adapter import BluePixel
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            emu.write("rand", 5)
+            press(emu, 5, 0x7F, 6)
+            at = int(re.search(r"^DEF cars (0x[0-9A-Fa-f]+)",       # the player stops too
+                               (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
+            emu.write(at + CONST["CAR_BOX"], 1)
+            start = emu.save()
+            runs = []
+            for slow, no_wait in ((0, 0), (0, 1), (CONST["SLOW_EVERY"], 1)):     # and as played
+                emu.restore(start)
+                emu.write("slow_every", slow)
+                emu.write("slow_left", CONST["SLOW_EVERY"])
+                emu.write("no_wait", no_wait)
+                frames = 0
+                while emu.read("finished", 1)[0] < CARS:
+                    emu.run(10)
+                    frames += 10
+                    self.assertLess(frames, 16000)
+                raw = emu.read("cars", CARS * SIZE)
+                cars = [Car(raw[i * SIZE:(i + 1) * SIZE]) for i in range(CARS)]
+                runs.append((frames, bytes(emu.read("results", CARS * CONST["RES_SIZE"])),
+                             [(c.place, c.fuel, c.wear, c.tyre, c.stops, c.lap) for c in cars]))
+        self.assertEqual(runs[1][1:], runs[0][1:])          # best laps, flag, pit times, tanks, tyres
+        self.assertEqual(runs[2][1:], runs[0][1:])
+        self.assertTrue(all(stops for *_, stops, _ in runs[0][2]), runs[0][2])
+        self.assertLess(runs[1][0], 0.75 * runs[0][0])
+
     def test_the_game_ships_slow(self):
         data = (PROJECT / "data.s").read_text()
         self.assertIn("slow_every:: .db SLOW_EVERY", data)

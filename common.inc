@@ -500,7 +500,7 @@ DIR_WEST = 12                    ;; N and W decrease a coordinate, E and S incre
 .globl car_along, overtake, traffic   ;; traffic.s
 .globl trail_erase, trail_draw   ;; trail.s
 .globl trails, trail_ptr, trail_x, trail_y
-.globl slow_every, slow_left
+.globl slow_every, slow_left, no_wait
 .globl tyre_order, tyre_bars
 .globl race_clock, results, res_by_place, result_start, result_tick, result_lap   ;; result.s
 .globl result_flag, result_key, result_show

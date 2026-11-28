@@ -17,6 +17,7 @@ the first different decision. `push fuel` reads the exact fuel five times a seco
 ceiling of a player who watches the bar, not a typical one.
 """
 import argparse
+import os
 import random
 import re
 import statistics
@@ -30,7 +31,8 @@ import test_circuit as t  # noqa: E402
 from bluepixel_adapter import BluePixel  # noqa: E402
 
 C = t.CONST
-STEP, LIMIT = 10, 20000
+STEP, LIMIT = 10, 20000             # screen frames between looks, and at most
+FAST_STEP = 5                       # without the wait a screen frame holds more of the race
 SPACE = (5, 0x7F)
 BASE = dict(tyre=1, next=2, aero=1, lap=6, push=1)      # M, then H, M, stop from lap 6, NORM
 BY_CIRCUIT = 3
@@ -71,7 +73,7 @@ def picks(rng):
     return [tyre, C["PIT_FIRST"] + rng.randrange(4) + tyre, three(rng), three(rng)]
 
 
-def race(emu, sym, number, k, choice):
+def race(emu, sym, number, k, choice, fast=True):
     """From the strategy screen to the end of a race. Returns place, seconds, dry, lap of the stop."""
     rng = random.Random(1000 * number + k)
     lots = [picks(rng) for _ in range(t.CARS - 1)]
@@ -103,10 +105,12 @@ def race(emu, sym, number, k, choice):
 
     mode = 1 if choice["push"] == AUTO else choice["push"]
     push(mode)
+    emu.write(sym["no_wait"], int(fast))
+    step = FAST_STEP if fast else STEP
     circuit = t.CIRCUITS[number]
     asked, finish, stopped = False, None, None
-    for n in range(STEP, LIMIT, STEP):
-        emu.run(STEP)
+    for _ in range(0, LIMIT, step):
+        emu.run(step)
         raw = emu.read("cars", t.CARS * t.SIZE)
         cars = [t.Car(raw[i * t.SIZE:(i + 1) * t.SIZE]) for i in range(t.CARS)]
         if not asked and cars[0].lap >= choice["lap"]:
@@ -121,18 +125,19 @@ def race(emu, sym, number, k, choice):
                 push(mode)
         if stopped is None and cars[0].pit:             # as it turns into the pit
             stopped = cars[0].lap
-        if finish is None and cars[0].place:
-            finish = n
+        if finish is None and cars[0].place:            # race_clock at the flag, of the player
+            finish = int.from_bytes(bytes(emu.read(sym["results"] + C["RES_TIME"], 2)), "little")
         if all(car.place for car in cars):
             break
     else:
         raise RuntimeError(f"race not finished: circuit {number}, race {k}, {choice}")
+    emu.write(sym["no_wait"], 0)
     me = cars[0]
     return me.place + (0 if me.stops else t.CARS), finish / 50, me.fuel == 0, stopped
 
 
 def job(task):
-    name, number, races, rules = task
+    name, number, races, rules, fast = task
     choice = dict(BASE, **VARIANTS[name])
     sym = symbols()
     with BluePixel(t.HEADLESS, t.ROMS) as emu:
@@ -147,7 +152,7 @@ def job(task):
         t.press(emu, *SPACE)
         results = []
         for k in range(races):
-            results.append(race(emu, sym, number, k, choice))
+            results.append(race(emu, sym, number, k, choice, fast))
             while emu.read("waiting", 1)[0] != C["WAIT_RESULT"]:
                 emu.run(10)
             emu.run(10)
@@ -165,12 +170,13 @@ def main():
     parser.add_argument("--only", nargs="*", default=LEVERS)
     parser.add_argument("--grid", action="store_true", help="every strategy of tyres and stop")
     parser.add_argument("--set", nargs="*", default=[], dest="rules")
-    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--jobs", type=int, default=os.cpu_count())
+    parser.add_argument("--screen", action="store_true", help="wait for the screen, as played: slower")
     args = parser.parse_args()
     rules = [(a, int(v, 0)) for a, v in (r.split("=") for r in args.rules)]
     names = ["base"] + [n for n in (GRID if args.grid else args.only) if n != "base"]
     circuits = range(len(t.CIRCUITS))
-    tasks = [(n, c, args.races, rules) for n in names for c in circuits]
+    tasks = [(n, c, args.races, rules, not args.screen) for n in names for c in circuits]
     with Pool(args.jobs) as pool:
         done = {(n, c): r for n, c, r in pool.map(job, tasks, chunksize=1)}
     base = [r for c in circuits for r in done["base", c]]

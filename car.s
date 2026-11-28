@@ -228,7 +228,7 @@ _cd_stop:
     ld a, CAR_TURN(ix)           ;; no acceleration in the arc
     or a
     jr nz, _cd_cruise
-    ld a, (fwk_system_frame_count)
+    ld a, (race_clock)           ;; frames of the race, not of the screen
     and CAR_EXIT(ix)
     jr nz, _cd_cruise
     ld a, CAR_SPEED(ix)

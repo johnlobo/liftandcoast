@@ -14,7 +14,9 @@ _main::
     call strategy_show
 
 loop:
-    call fwk_system_wait_frame
+    ld a, (no_wait)
+    or a
+    call z, fwk_system_wait_frame
     ld a, (waiting)
     cp #WAIT_RESULT
     jr c, _lp_race
