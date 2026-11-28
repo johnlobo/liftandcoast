@@ -53,6 +53,11 @@ class Car:
         self.fy = self.y * 256 + raw[CONST["CAR_Y_FRAC"]]
 
 
+def fuel_level(fuel):
+    """Bytes of the fuel bar that are on."""
+    return min(CONST["HUD_BAR_W"], -(-(-(-fuel // 256)) // CONST["FUEL_BAR"]))
+
+
 def crosses(before, after):
     """The car crosses the finish line, to the west on the bottom straight."""
     return after.wp == WAYPOINTS - 1 and before.x > CONST["LINE_X"] >= after.x
@@ -144,6 +149,7 @@ def boot(emu):
         if emu.read("waiting", 1)[0] == CONST["WAIT_STRATEGY"]:
             press(emu, 5, 0x7F)                     # past the strategy screen
         if emu.read("waiting", 1)[0] == CONST["WAIT_PRESS"] and emu.read("line_x", 1)[0] == CIRCUITS[0].line_x:
+            emu.write("slow_every", 0)              # a game frame in each one, for the tests to count
             return
     raise RuntimeError("the game did not start")
 
@@ -289,7 +295,10 @@ class Circuit(unittest.TestCase):
             while len(cls.fuel_race) < 7000:
                 emu.run(1)
                 cls.fuel_race.append(cars())
-                if len(cls.fuel_race) == 2000:      # half way: the bars on the screen
+                # Half way, the bars on the screen. They are written one item a frame: wait for a
+                # level that has held long enough to be on screen.
+                if cls.bars is None and len(cls.fuel_race) >= 2000 and \
+                        fuel_level(cls.fuel_race[-30][0].fuel) == fuel_level(cls.fuel_race[-1][0].fuel):
                     cls.bars = (cars(), list(emu.read("order", CARS)), screen())
                 if len(cls.fuel_race) > 3000 and emu.read("finished", 1)[0] == CARS:
                     break
@@ -785,7 +794,7 @@ class Circuit(unittest.TestCase):
         self.assertTrue(0 < self.levels[0][2].fuel < 256, "the last drops still show")
 
     def check_bars(self, cars, order, screen):
-        level = min(CONST["HUD_BAR_W"], -(-(-(-cars[0].fuel // 256)) // CONST["FUEL_BAR"]))
+        level = fuel_level(cars[0].fuel)
         on = CONST["FUEL_BYTE"] if level > 1 else CONST["FUEL_LOW_BYTE"]
         x = CONST["HUD_BAR_X"]
         for y in range(CONST["HUD_BAR_Y"], CONST["HUD_BAR_Y"] + CONST["HUD_BAR_H"]):
@@ -1233,6 +1242,29 @@ class Trail(unittest.TestCase):
                 self.assertEqual(self.left[y][x], want, (x, y))
 
 
+@unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
+class Pace(unittest.TestCase):
+    """As played: the race stands still one frame in SLOW_EVERY."""
+    def test_the_race_moves_in_four_of_every_five_frames(self):
+        from bluepixel_adapter import BluePixel
+        with BluePixel(HEADLESS, ROMS) as emu:
+            boot(emu)
+            press(emu, 5, 0x7F, 6)
+            emu.run(20)
+            clock = lambda: int.from_bytes(bytes(emu.read("race_clock", 2)), "little")
+            for slow, frames in ((0, 500), (CONST["SLOW_EVERY"], 400)):
+                emu.write("slow_every", slow)
+                emu.write("slow_left", CONST["SLOW_EVERY"])
+                before = clock()
+                emu.run(500)
+                self.assertAlmostEqual(clock() - before, frames, delta=3, msg=f"slow_every {slow}")
+
+    def test_the_game_ships_slow(self):
+        data = (PROJECT / "data.s").read_text()
+        self.assertIn("slow_every:: .db SLOW_EVERY", data)
+        self.assertEqual(CONST["SLOW_EVERY"], 5)
+
+
 class Geometry(unittest.TestCase):
     """The numbers tables.s and common.inc repeat from the generator."""
     def test_bottom_straight(self):
@@ -1551,6 +1583,9 @@ class Tyres(unittest.TestCase):
             press(emu, 5, 0x7F, 6)
             emu.run(20)
             emu.write(address + CONST["CAR_WEAR"] + 1, CONST["TYRE_LIFE"] - 2)
+            grips = int(re.search(r"^DEF tyre_grip (0x[0-9A-Fa-f]+)",
+                                  (PROJECT / "build/obj/liftandcoast.noi").read_text(), re.M)[1], 16)
+            emu.write(grips + CONST["TYRE_H"], -2 & 255)    # a hard that would end below a worn out one
             cls.nearly = []
             for _ in range(600):
                 emu.run(1)
@@ -1577,6 +1612,8 @@ class Tyres(unittest.TestCase):
 
     def test_up_and_down_choose_the_compound(self):
         self.assertEqual([c[0] for c in self.choices], [1, 2, 0, 2, 1, 0, 2, 0])
+        for _, car, _, _, _ in self.choices:
+            self.assertNotEqual(car.next, car.tyre, "the stop is for other tyres")
         for choice, car, waiting, circuit, _ in self.choices:
             self.assertEqual((car.tyre, car.wear, signed(car.grip)), (choice, 0, self.grip[choice]))
             self.assertEqual((waiting, circuit), (CONST["WAIT_PRESS"], 0), "the race has not started")
@@ -1652,7 +1689,7 @@ class Tyres(unittest.TestCase):
         seen = {(c.wear >> 8, signed(c.grip)) for c in self.nearly
                 if c.tyre == CONST["TYRE_H"] and not c.pit and c.wear & 0xFF and c.wear >> 8 >= CONST["TYRE_LIFE"] - 2}
         self.assertTrue(seen, "it wore")
-        self.assertEqual({grip for _, grip in seen}, {CONST["GRIP_DEAD"]}, "3 - 14 would be -11")
+        self.assertEqual({grip for _, grip in seen}, {CONST["GRIP_DEAD"]}, "-2 - 14 would be -16")
 
     def test_the_grip_moves_the_top_speed(self):
         """Half the grip of its tyres is added to the top speed of a car, rounded down."""
@@ -1834,12 +1871,23 @@ class Pit(unittest.TestCase):
 
     def test_orders_of_the_player(self):
         self.assertEqual([o[0] for o in self.orders], [0, 1, 0, 1, 1, 1, 1, 1, 0, 0])
-        self.assertEqual([o[1] for o in self.orders], [2, 2, 2, 2, 0, 1, 2, 0, 0, 1])
+        self.assertEqual([o[1] for o in self.orders], [2, 2, 2, 2, 0, 2, 0, 2, 2, 0])       # never M, which it wears
         for a in self.orders:
             for b in self.orders:
                 self.assertEqual(a[2] == b[2], a[0] == b[0], "NO or YES")
                 self.assertEqual(a[3] == b[3], a[1] == b[1], "letter of the next tyres")
         self.assertNotIn(self.ok, [o[2] for o in self.orders])
+
+    def test_a_race_takes_two_compounds(self):
+        # Whatever is ordered, before a stop and after it, is not what the car wears.
+        for run in (self.stop, self.crowd):
+            for n, frame in enumerate(run):
+                for c, car in enumerate(frame):
+                    self.assertNotEqual(car.next, car.tyre, f"frame {n} car {c}")
+        for c in range(CARS):
+            first, last = self.crowd[0][c], self.crowd[-1][c]
+            self.assertEqual(last.stops, 1)
+            self.assertNotEqual(last.tyre, first.tyre, f"car {c}")
 
     def test_a_stop_step_by_step(self):
         t = [f[0] for f in self.stop]
@@ -2333,7 +2381,7 @@ class Strategy(unittest.TestCase):
                 press(emu, *key)
                 emu.run(12)
                 return state(), screen()
-            cls.tables = dict(grip=list(emu.read("tyre_grip", 3)), rate=list(emu.read("tyre_rate", 3)),
+            cls.tables = dict(bars=list(emu.read("tyre_bars", 6)),
                               aero=[signed(v) for v in emu.read("aero_table", 6)])
             cls.first = (state(), screen(), picks())
             first = emu.save()
@@ -2435,13 +2483,13 @@ class Strategy(unittest.TestCase):
         for (state, screen), tyre in zip(self.tyres, (2, 0, 1, 0)):
             self.assertEqual(state[3], tyre)
             self.assertEqual(self.row(screen, state, 1, CONST["MENU_VALUE_X"], 8), ("SOFT", "MEDIUM", "HARD")[tyre])
-            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR1_X"], 6), self.tables["grip"][tyre] // 2)
-            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR2_X"], 6), CONST["WEAR_SCALE"] - self.tables["rate"][tyre])
+            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR1_X"], 6), self.tables["bars"][tyre])
+            self.assertEqual(self.bar(screen, 1, CONST["MENU_BAR2_X"], 6), self.tables["bars"][3 + tyre])
 
     def test_every_value_fits_its_bar(self):
         for k in range(3):
             speed, corner = self.tables["aero"][2 * k:2 * k + 2]
-            for level, width in ((self.tables["grip"][k] // 2, 6), (CONST["WEAR_SCALE"] - self.tables["rate"][k], 6),
+            for level, width in ((self.tables["bars"][k], 6), (self.tables["bars"][3 + k], 6),
                                  (CONST["SPEED_SCALE"] + speed, 2 * CONST["SPEED_SCALE"] - 1),
                                  (CONST["CORNER_SCALE"] + corner, 2 * CONST["CORNER_SCALE"] - 1)):
                 self.assertTrue(0 <= level <= width, (k, level, width))
@@ -2482,7 +2530,10 @@ class Strategy(unittest.TestCase):
     def carry(self, cars, lots):
         size = CONST["PICK_SIZE"]
         for k, car in enumerate(cars[1:]):
-            self.assertEqual([car.tyre, car.pit_lap, car.next, car.aero], lots[k * size:(k + 1) * size], f"rival {k + 1}")
+            tyre, lap, after, aero = lots[k * size:(k + 1) * size]
+            if after == tyre:                               # a race takes two compounds
+                after = (after + 1) % 3
+            self.assertEqual([car.tyre, car.pit_lap, car.next, car.aero], [tyre, lap, after, aero], f"rival {k + 1}")
 
     def test_it_comes_back_after_each_race_with_new_lots(self):
         for (state, screen), lots, cars in self.races:

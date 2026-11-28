@@ -250,21 +250,17 @@ _md_choice:
     ld hl, #menu_grip
     ld b, #MENU_VALUE_X
     call menu_under
-    ld a, (tyre_choice)          ;; grip of new tyres, halved to fit the bar
-    ld hl, #tyre_grip
+    ld a, (tyre_choice)          ;; grip of new tyres
+    ld hl, #tyre_bars
     call table_get
-    srl a
     ld bc, #(MENU_BAR1_X * 256 + 6)
     call menu_bar
     ld hl, #menu_life
     ld b, #MENU_LABEL2_X
     call menu_under
-    ld a, (tyre_choice)          ;; life: less the faster they wear
-    ld hl, #tyre_rate
+    ld a, (tyre_choice)          ;; life
+    ld hl, #(tyre_bars + TYRES)
     call table_get
-    ld e, a
-    ld a, #(WEAR_SCALE)
-    sub e
     ld bc, #(MENU_BAR2_X * 256 + 6)
     jr menu_bar
 _md_aero:

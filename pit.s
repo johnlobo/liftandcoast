@@ -162,6 +162,8 @@ _pi_stop:
     jp nz, _pi_wait
     ld a, CAR_NEXT(ix)
     call tyre_set
+    ld a, CAR_NEXT(ix)           ;; and order other ones, should it stop again
+    call tyre_order
     inc CAR_STOPS(ix)
     ld CAR_BOX(ix), #0
 _pi_ready:

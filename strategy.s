@@ -113,6 +113,21 @@ tyre_set::
     ld CAR_WEAR+1(ix), a
     ret
 
+;; Order tyres A (0 to TYRES) for the next stop of the car of IX, or the ones after them
+;; when it wears those now: a race takes two compounds. Modified: AF
+tyre_order::
+    cp #TYRES
+    jr c, _to_known
+    xor a
+_to_known:
+    cp CAR_TYRE(ix)
+    jr z, _to_worn
+    ld CAR_NEXT(ix), a
+    ret
+_to_worn:
+    inc a
+    jr tyre_order
+
 ;; Wear the tyres of the car of IX, in the arc of a corner: every 256 units cost one
 ;; sixteenth of a step of grip, never below GRIP_DEAD,
 ;; and the last one takes it there. Modified: AF,B,DE,HL

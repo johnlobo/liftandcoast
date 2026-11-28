@@ -59,7 +59,9 @@ def race(emu, number, k, policy, on, types=()):
         player = cars[0]
         if player.lap >= planned and not asked:
             asked = True
-            for _ in range((NEXT_TYRES[k % 3] - CONST["TYRE_H"]) % CONST["TYRES"]):   # it starts at H
+            for _ in range(CONST["TYRES"] - 1):     # up goes round the two it does not wear
+                if emu.read(ADDRESS + CONST["CAR_NEXT"], 1)[0] == NEXT_TYRES[k % 3]:
+                    break
                 n += tap(emu, UP)
             n += tap(emu, DOWN)
         if policy == "plan" and n % 10 == 0 and not player.place:

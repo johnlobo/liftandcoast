@@ -23,7 +23,7 @@ start_key::
     ld de, #KEY_LEFT
     ld hl, #JOY_LEFT
     call key_either
-    jr nz, _sk_previous
+    jp nz, _sk_previous
     ld de, #KEY_UP
     ld hl, #JOY_UP
     call key_either
@@ -72,6 +72,8 @@ _sk_chosen:
     ld (tyre_choice), a
     ld ix, #cars
     call tyre_set
+    ld a, CAR_NEXT(ix)
+    call tyre_order
     ld a, #WAIT_RELEASE
     ld (waiting), a
     ret
@@ -99,7 +101,7 @@ _sk_released:
     ret
 
 ;; Orders of the player in the race, once per press: left and right change the push, down
-;; asks for the pit or not, up chooses the tyres it will get. Modified: AF,BC,DE,HL
+;; asks for the pit or not, up chooses the tyres it will get. Modified: AF,BC,DE,HL,IX
 push_key::
     ld de, #KEY_RIGHT
     ld hl, #JOY_RIGHT
@@ -147,15 +149,10 @@ _pk_box:
     ld (hl), a
     ret
 _pk_next:
-    ld hl, #(cars + CAR_NEXT)
-    ld a, (hl)
+    ld ix, #cars
+    ld a, CAR_NEXT(ix)
     inc a
-    cp #TYRES
-    jr c, _pk_store
-    xor a
-_pk_store:
-    ld (hl), a
-    ret
+    jp tyre_order
 
 ;; Set the push of the player, in A. Modified: AF,DE,HL
 push_set::

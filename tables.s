@@ -35,8 +35,10 @@ push_table:: .db -4, -1, 32, -1
     .db 12, 2, 0, 1
 ;; Grip of new tyres (added to the speed of the corners, half to the top speed) and wear
 ;; in a frame: S, M, H
-tyre_grip:: .db 12, 7, 3
-tyre_rate:: .db 6, 3, 1
+tyre_grip:: .db 14, 7, 3
+tyre_rate:: .db 7, 2, 1
+tyre_bars:: .db 6, 4, 2             ;; of the strategy screen: grip of S, M, H
+    .db 2, 4, 6                     ;; and their life
 tyre_letters:: .ascii "SMH"          ;; and then those of the aerodynamics: straights, middle, corners
     .ascii "SMC"
 ;; Top speed and grip in the corners added by each aerodynamics, in sixteenths

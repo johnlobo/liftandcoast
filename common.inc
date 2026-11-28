@@ -262,6 +262,7 @@ TRAIL_CLEAR = 40                 ;; lines past the start of a straight before it
 TRAIL_BLINK = 8                  ;; bit of the frame count
 TRAIL_LEFT_BYTE = 0xAE           ;; white (pen 15) left pixel, asphalt right one
 TRAIL_RIGHT_BYTE = 0x5D          ;; and the other way round
+SLOW_EVERY = 5                   ;; the race moves in 4 of every 5 frames: a fifth slower, same rules
 RAND_SEED = 0x5A
 RAND_TAPS = 0x1D                 ;; 8-bit Galois LFSR, period 255
 RAND_STEPS = 3
@@ -387,7 +388,6 @@ MENU_HEAD_Y = 115
 MENU_RIVAL_Y = 126               ;; one every 10 lines, menu_rivals depends on it
 MENU_RTYRE_X = 36
 MENU_RAERO_X = 54
-WEAR_SCALE = 7                   ;; bars: life = WEAR_SCALE - tyre_rate
 SPEED_SCALE = 7                  ;; and SCALE + what aero_table adds
 CORNER_SCALE = 7
 RIGHT_PIXEL = 0x55
@@ -414,7 +414,7 @@ TYRE_M = 1
 TYRE_H = 2
 TYRES = 3
 TYRE_LIFE = 16                   ;; sixteenths of grip a tyre can lose; bytes of its bar
-GRIP_DEAD = -10                  ;; grip of a worn out tyre, signed
+GRIP_DEAD = -14                  ;; grip of a worn out tyre, signed
 HUD_TYRE_X = 11
 HUD_TYRE_Y = 187
 HUD_BOX_X = 48
@@ -500,6 +500,8 @@ DIR_WEST = 12                    ;; N and W decrease a coordinate, E and S incre
 .globl car_along, overtake, traffic   ;; traffic.s
 .globl trail_erase, trail_draw   ;; trail.s
 .globl trails, trail_ptr, trail_x, trail_y
+.globl slow_every, slow_left
+.globl tyre_order, tyre_bars
 .globl race_clock, results, res_by_place, result_start, result_tick, result_lap   ;; result.s
 .globl result_flag, result_key, result_show
 .globl screen_start   ;; main.s

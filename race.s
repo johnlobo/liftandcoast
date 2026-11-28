@@ -52,14 +52,15 @@ _rr_car:
     ld CAR_PIT_LAP(ix), a
     inc hl
     ld a, (hl)
-    ld CAR_NEXT(ix), a
+    call tyre_order
     inc hl
     ld a, (hl)
     jr _rr_aero
 _rr_player:
     ld a, (tyre_choice)
     call tyre_set
-    ld CAR_NEXT(ix), #TYRE_H
+    ld a, #TYRE_H
+    call tyre_order
     ld a, (aero_choice)
 _rr_aero:
     call aero_set

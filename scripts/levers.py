@@ -38,21 +38,21 @@ AERO_BY_CIRCUIT = (2, 0, 0, 2, 2)                        # LA U, SERPIENTE, OVAL
 AUTO = 3                                                 # push by the fuel left, see race
 VARIANTS = {
     "base": {},
-    "tyre S": dict(tyre=0), "tyre H": dict(tyre=2),
-    "next S": dict(next=0), "next M": dict(next=1),
+    "tyre S": dict(tyre=0), "tyre H": dict(tyre=2, next=1),
+    "next S": dict(next=0),
     "aero S": dict(aero=0), "aero C": dict(aero=2),
     "stop 3": dict(lap=3), "stop 9": dict(lap=9),
     "push SAVE": dict(push=0), "push PUSH": dict(push=2), "push fuel": dict(push=AUTO),
 }
-# every start tyre, tyre of the stop and lap of the stop: "S-H@3"
+# every start tyre, other tyre of the stop and lap of the stop: "S-H@3"
 for _a in range(3):
     for _b in range(3):
-        for _lap in (3, 6, 9):
+        for _lap in () if _a == _b else (3, 6, 9):     # a race takes two compounds
             VARIANTS[f"{'SMH'[_a]}-{'SMH'[_b]}@{_lap}"] = dict(tyre=_a, next=_b, lap=_lap)
 GRID = [n for n in VARIANTS if "@" in n]
 # all the choices at once; aero S on the fast circuits, C on the others
 VARIANTS["expert"] = dict(tyre=0, next=1, lap=3, push=AUTO, aero=BY_CIRCUIT)
-VARIANTS["poor"] = dict(tyre=2, next=2, lap=9, push=1, aero=1)
+VARIANTS["poor"] = dict(tyre=2, next=1, lap=9, push=1, aero=1)
 LEVERS = [n for n in VARIANTS if n not in GRID]
 
 

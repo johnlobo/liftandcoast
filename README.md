@@ -8,14 +8,18 @@ circuito, neumático y aero, y enseña lo que llevan los rivales; espacio o disp
 valiendo los atajos: izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza (el instante cambia el azar).
 En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `tables.s`):
 más punta y más consumo, o levantar antes y gastar menos. Antes de salir, arriba y abajo eligen neumático
-(`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`). El agarre se suma a la velocidad de curva y su mitad
+(`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`; `S` es con mucho el más rápido y muere hacia la vuelta
+5 o 6 en los circuitos revirados, `M` aguanta la carrera salvo con `PUSH` (hacia la 10) y `H` siempre, pero es el más lento nuevo). Cada carrera usa dos compuestos: en boxes
+nunca se pone el que se lleva (`tyre_order`), ni tú ni los rivales. El agarre se suma a la velocidad de curva y su mitad
 a la punta. Se desgastan en las curvas, más con `PUSH`, y cada 256 unidades restan uno al agarre; con la barra vacía la
 goma está muerta y cualquier compuesto cae a `GRIP_DEAD`, el peor agarre posible. Los rivales sortean el suyo. Con `A` (o el botón 2 del joystick) eliges la aerodinámica antes de salir: `S` más punta en
 recta y menos agarre en curva, `C` al revés, `M` neutra (`aero_table`); los rivales también la sortean.
-Box: en carrera, abajo lo pide o lo anula y arriba elige las gomas que te pondrán. Se entra desde el carril derecho de la
+Box: en carrera, abajo lo pide o lo anula y arriba elige las gomas que te pondrán (una de las otras dos). Se entra desde el carril derecho de la
 recta de meta (el coche va solo hacia él), hay un garaje por equipo y al salir se cede el paso. Parar es obligatorio: quien
-no para se clasifica detrás de los que sí. Se cierra cuando el líder empieza la última vuelta. Los estados están en
+no para (y corre por tanto con un solo compuesto) se clasifica detrás de los que sí. Se cierra cuando el líder empieza la última vuelta. Los estados están en
 `pit_drive`.
+En el juego la carrera se salta un fotograma de cada `SLOW_EVERY` (5): va un quinto más despacio con las mismas reglas.
+Los tests y las medidas lo apagan (`slow_every`), y los tiempos del resultado cuentan fotogramas de juego.
 El coche rojo, el del jugador, sale último. Las velocidades van en dieciseisavos de paso (`SPEED_STEP`), para que una
 mejora pueda valer unos pocos puntos: la forma de cada vuelta es `FORM_STEP` y el rebufo, mucho más, `SLIP_GAIN` sobre
 una punta de 64. Ningún coche pasa de `TOP_MAX`.
@@ -78,7 +82,7 @@ Tu código se reparte por funcionalidad (constantes, macros y `.globl` en `commo
 ## Medir las decisiones del jugador
 
 `scripts/levers.py [carreras]` conduce las mismas carreras cambiando una sola decisión (gomas, aero, vuelta de parada,
-empuje) y los perfiles `expert` y `poor`; `--grid` recorre las 27 combinaciones de gomas y parada, y
+empuje) y los perfiles `expert` y `poor`; `--grid` recorre las 18 combinaciones legales de gomas y parada, y
 `--set tyre_grip+0=12` prueba una tabla sin compilar. `scripts/balance.py` compara a los coches entre sí.
 
 Un fichero nuevo se añade a `game_sources` de `glasnost.manifest.json`. Lo que otro fichero

@@ -26,6 +26,15 @@ _lp_menu:
     call strategy_key
     jr loop
 _lp_race:
+    ld a, (slow_every)           ;; one frame in slow_every the race stands still
+    or a
+    jr z, _lp_go
+    ld hl, #slow_left
+    dec (hl)
+    jr nz, _lp_go
+    ld (hl), a
+    jr loop
+_lp_go:
     call trail_erase             ;; first, ahead of the beam
     ld hl, #car_draw
     call cars_each
