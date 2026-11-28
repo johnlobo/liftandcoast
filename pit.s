@@ -324,8 +324,8 @@ _mc_next:
     or a
     ret
 
-;; The rivals ask for the pit on the lap they planned; nobody does in practice.
-;; Modified: AF
+;; The rivals ask for the pit on the lap they planned, or before it when their tyres have
+;; lost TYRE_WORN; nobody does in practice. Modified: AF
 pit_plan::
     ld a, CAR_AUTO(ix)
     or a
@@ -336,8 +336,12 @@ pit_plan::
     ld a, CAR_STOPS(ix)
     or a
     ret nz
+    ld a, CAR_WEAR+1(ix)
+    cp #TYRE_WORN
+    jr nc, _pn_box
     ld a, CAR_LAP(ix)
     cp CAR_PIT_LAP(ix)
     ret c
+_pn_box:
     ld CAR_BOX(ix), #1
     ret

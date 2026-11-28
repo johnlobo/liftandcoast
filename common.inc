@@ -90,7 +90,7 @@ GAME_DRONE_COMPS  = ECS_C_RENDER|ECS_C_MOTION|ECS_C_BEHAVIOR
 .globl pit_x, pit_end, pit_places
 .globl fwk_text_draw_small_u8
 .globl aero_choice, aero_table
-.globl tyre_choice, tyre_grip, tyre_rate, rand
+.globl tyre_choice, tyre_grip, tyre_rate, rand, asphalt
 .globl push_mode, push_table
 .globl waiting, cpct_isAnyKeyPressed_asm
 .globl burn_rate
@@ -194,7 +194,7 @@ CAR_SPRITE_SET = 256             ;; 16 sprites of CAR_W * CAR_H bytes
 .endm
 
 WP_MAX = 16                      ;; waypoints a circuit can have
-CIRCUIT_SIZE = 18 + WP_MAX * 9
+CIRCUIT_SIZE = 19 + WP_MAX * 9
 LANE_RIGHT = 0                   ;; offsets of a lane in wp_x and wp_y
 LANE_STEP = WP_MAX
 LANE_LEFT = LANE_STEP * 2
@@ -380,6 +380,8 @@ MENU_BAR_H = 7
 MENU_NAME_X = 4
 MENU_VALUE_X = 22
 MENU_LAPS_X = 22                 ;; on the second line of the row
+MENU_WEAR_X = 38                 ;; and the wear of its asphalt
+MENU_WEAR_BAR_X = 48
 MENU_MAP_X = 60                  ;; as MAP_X, MAP_Y of scripts/gen_circuits.py
 MENU_MAP_Y = 21
 MENU_ICON_X = 14                 ;; the tyre of the row of the tyres, a line above it
@@ -418,6 +420,7 @@ TYRE_S = 0
 TYRE_M = 1
 TYRE_H = 2
 TYRES = 3
+TYRE_WORN = 12                   ;; a rival with this much lost does not wait for its lap
 TYRE_LIFE = 16                   ;; sixteenths of grip a tyre can lose; bytes of its bar
 GRIP_DEAD = -14                  ;; grip of a worn out tyre, signed
 HUD_TYRE_X = 11

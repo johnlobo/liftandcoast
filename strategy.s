@@ -132,7 +132,11 @@ _to_worn:
 ;; sixteenth of a step of grip, never below GRIP_DEAD,
 ;; and the last one takes it there. Modified: AF,B,DE,HL
 tyre_wear::
-    ld a, CAR_TYRE(ix)
+    ld a, (asphalt)              ;; its row of tyre_rate
+    ld e, a
+    add a, a
+    add a, e                     ;; * TYRES
+    add a, CAR_TYRE(ix)
     ld hl, #tyre_rate
     call table_get
     add a, CAR_HARD(ix)

@@ -33,10 +33,12 @@ push_names:: .asciz "SAVE"
 push_table:: .db -4, -1, 32, -1
     .db 0, 0, 12, 0
     .db 12, 2, 0, 1
-;; Grip of new tyres (added to the speed of the corners, half to the top speed) and wear
-;; in a frame: S, M, H
+;; Grip of new tyres (added to the speed of the corners, half to the top speed): S, M, H
 tyre_grip:: .db 14, 7, 3
-tyre_rate:: .db 7, 2, 1
+;; Wear in a frame of a corner, S, M, H, a row for each asphalt: smooth, normal, rough
+tyre_rate:: .db 5, 2, 1
+    .db 7, 2, 1
+    .db 10, 5, 2
 tyre_bars:: .db 6, 4, 2             ;; of the strategy screen: grip of S, M, H
     .db 2, 4, 6                     ;; and their life
 tyre_letters:: .ascii "SMH"          ;; and then those of the aerodynamics: straights, middle, corners

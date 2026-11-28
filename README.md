@@ -8,11 +8,12 @@ circuito, neumático y aero, y enseña lo que llevan los rivales; espacio o disp
 valiendo los atajos: izquierda y derecha (cursores o joystick) eligen circuito; cualquier otra tecla empieza (el instante cambia el azar).
 En carrera, izquierda y derecha cambian el empuje de tu coche (`SAVE`, `NORM`, `PUSH`; `push_table` en `tables.s`):
 más punta y más consumo, o levantar antes y gastar menos. Antes de salir, arriba y abajo eligen neumático
-(`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`; `S` es con mucho el más rápido y muere hacia la vuelta
-5 o 6 en los circuitos revirados, `M` aguanta la carrera salvo con `PUSH` (hacia la 10) y `H` siempre, pero es el más lento nuevo). Cada carrera usa dos compuestos: en boxes
+(`S`, `M`, `H`): más agarre o más vida (`tyre_grip`, `tyre_rate`; `S` es con mucho el más rápido y el que antes
+muere, `H` el que más dura y el más lento nuevo). Cuánto duran depende además del asfalto del circuito (abajo). Cada carrera usa dos compuestos: en boxes
 nunca se pone el que se lleva (`tyre_order`), ni tú ni los rivales. El agarre se suma a la velocidad de curva y su mitad
 a la punta. Se desgastan en las curvas, más con `PUSH`, y cada 256 unidades restan uno al agarre; con la barra vacía la
-goma está muerta y cualquier compuesto cae a `GRIP_DEAD`, el peor agarre posible. Los rivales sortean el suyo. Con `A` (o el botón 2 del joystick) eliges la aerodinámica antes de salir: `S` más punta en
+goma está muerta y cualquier compuesto cae a `GRIP_DEAD`, el peor agarre posible. Los rivales sortean el suyo y paran
+en la vuelta sorteada, o antes si sus gomas han perdido `TYRE_WORN`. Con `A` (o el botón 2 del joystick) eliges la aerodinámica antes de salir: `S` más punta en
 recta y menos agarre en curva, `C` al revés, `M` neutra (`aero_table`); los rivales también la sortean.
 Box: en carrera, abajo lo pide o lo anula y arriba elige las gomas que te pondrán (una de las otras dos). Se entra desde el carril derecho de la
 recta de meta (el coche va solo hacia él), hay un garaje por equipo y al salir se cede el paso. Parar es obligatorio: quien
@@ -20,6 +21,11 @@ no para (y corre por tanto con un solo compuesto) se clasifica detrás de los qu
 `pit_drive`.
 La pantalla de estrategia dibuja la forma del circuito (`scripts/gen_circuits.py`) y el neumático elegido con su color,
 `S` rojo, `M` amarillo, `H` blanco (`tyres.s`, escrito por `scripts/gen_tyres.py`).
+
+Cada circuito tiene su asfalto (`SMOOTH`, `NORMAL` o `ROUGH`, en `CIRCUITS`), que elige la fila de `tyre_rate` y se ve
+en la barra `WEAR` junto a las vueltas. Medido (coche del jugador, empuje `NORM`, parada en la vuelta 3 o 6): en liso y
+normal la mejor pareja es `S` y luego `M`; en rugoso (SERPIENTE, ZIGZAG) `M` ya no aguanta y gana quien monta `H` de
+segundo compuesto. Para medirlo otra vez: `scripts/levers.py 24 --only "S-M@3" "S-M@6" "S-H@3" "M-H@3"`.
 
 En el juego la carrera se salta un fotograma de cada `SLOW_EVERY` (3): va un tercio más despacio con las mismas reglas.
 Los tests y las medidas lo apagan (`slow_every`), y los tiempos del resultado cuentan fotogramas de juego.

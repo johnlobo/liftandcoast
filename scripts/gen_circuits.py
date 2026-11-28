@@ -20,19 +20,21 @@ PIT = 40                              # bytes of the pit lane, when they fit
 NORTH, EAST, SOUTH, WEST = 0, 4, 8, 12
 STEP = {NORTH: (0, -1), EAST: (1, 0), SOUTH: (0, 1), WEST: (-1, 0)}
 
+SMOOTH, NORMAL, ROUGH = 0, 1, 2     # asphalt: the row of tyre_rate that wears the tyres
+
 # name, (column, row) of the corners from the first one after the line, speed of each
-# corner in steps (may have a fraction: n / 16), fuel of a race, laps
+# corner in steps (may have a fraction: n / 16), fuel of a race, laps, asphalt
 CIRCUITS = [
     ("LA U", [(0, 2), (0, 0), (1, 0), (1, 1), (3, 1), (3, 0), (4, 0), (4, 2)],
-     [5, 4, 3, 2, 2, 3, 4, 5], 30000, 12),
+     [5, 4, 3, 2, 2, 3, 4, 5], 30000, 12, NORMAL),
     ("SERPIENTE", [(0, 2), (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (3, 0), (3, 1), (4, 1), (4, 2)],
-     [5, 4, 3, 2, 2, 3, 3, 2, 3, 4], 26500, 12),
+     [5, 4, 3, 2, 2, 3, 3, 2, 3, 4], 26500, 12, ROUGH),
     ("OVALO", [(0, 2), (0, 0), (4, 0), (4, 2)],
-     [5, 4, 5, 4], 30900, 12),
+     [5, 4, 5, 4], 30900, 12, SMOOTH),
     ("ZIGZAG", [(1, 2), (1, 1), (0, 1), (0, 0), (2, 0), (2, 1), (3, 1), (3, 0), (4, 0), (4, 2)],
-     [3, 2, 2, 4, 3, 2, 2, 3, 4, 5], 26100, 12),
+     [3, 2, 2, 4, 3, 2, 2, 3, 4, 5], 26100, 12, ROUGH),
     ("HORQUILLAS", [(0, 2), (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (4, 0), (4, 1), (3, 1), (3, 2)],
-     [5, 4, 3, 2, 2, 4, 3, 2, 2, 4], 26500, 12),
+     [5, 4, 3, 2, 2, 4, 3, 2, 2, 4], 26500, 12, SMOOTH),
 ]
 
 
@@ -57,10 +59,12 @@ def lane_coordinate(direction, cell, lane):
 
 
 class Circuit:
-    def __init__(self, name, corners, speeds, fuel, laps):
+    def __init__(self, name, corners, speeds, fuel, laps, asphalt):
         # Waypoint i ends straight i; the last straight ends at the first corner of the list.
         nodes = corners[1:] + corners[:1]
         self.name, self.nodes, self.fuel, self.laps = name, nodes, fuel, laps
+        self.asphalt = asphalt
+        assert asphalt in (SMOOTH, NORMAL, ROUGH), name
         self.speeds = speeds[1:] + speeds[:1]
         n = len(nodes)
         assert n <= WP_MAX and len(speeds) == n, name
@@ -135,7 +139,7 @@ class Circuit:
             return "    .db " + ", ".join(map(str, values))
         high = (self.fuel + 255) // 256
         out = [f"circuit_{k}:", f"    .dw circuit_{k}_boxes, circuit_{k}_corners, circuit_{k}_name, {self.fuel}",
-               f"    .db {self.laps}, {-(-high // 24)}, {len(self.nodes)}, {self.line_x}",
+               f"    .db {self.laps}, {-(-high // 24)}, {len(self.nodes)}, {self.line_x}, {self.asphalt}",
                f"    .db {self.pit_x}, {self.pit_x + self.pit}, " + ", ".join(map(str, self.places))]
         for axis in (0, 1):
             out += [table(p[axis] for p in self.wp[lane]) for lane in range(3)]

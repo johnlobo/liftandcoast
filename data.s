@@ -48,6 +48,7 @@ circuit_laps::    .db 0
 fuel_bar::        .db 0           ;; fuel / 256 of each byte of the bar
 wp_count::       .db 0
 line_x::         .db 0
+asphalt::        .db 0           ;; SMOOTH, NORMAL or ROUGH: how fast tyres wear
 pit_x::          .db 0           ;; ends of the pit lane
 pit_end::        .db 0
 pit_places::     .ds CAR_COUNT   ;; x of the cars in their garages

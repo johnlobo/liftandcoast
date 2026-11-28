@@ -1328,6 +1328,10 @@ class Geometry(unittest.TestCase):
                 self.assertTrue(x + w <= 80 and CONST["MENU_ROW_Y"] - 2 <= y
                                 and y + h <= CONST["MENU_ROW_Y"] - 2 + CONST["MENU_BAND_H"], (circuit.name, x, y, w, h))
         self.assertEqual(len({tuple(c.map_boxes()) for c in CIRCUITS}), len(CIRCUITS))
+        self.assertEqual({c.asphalt for c in CIRCUITS}, {0, 1, 2})
+        for k, circuit in enumerate(CIRCUITS):      # the byte of the header, as built
+            header = text.split(f"circuit_{k}:\n")[1].splitlines()[1]
+            self.assertEqual(header.split(", ")[-1], str(circuit.asphalt), circuit.name)
 
     def test_the_map_keeps_the_proportions_of_the_track(self):
         def cell(columns, rows):                 # width over height on screen: a byte is as wide as X_LINES lines
@@ -1585,7 +1589,10 @@ class Tyres(unittest.TestCase):
             cls.grip = [signed(b) for b in emu.read("tyre_grip", 3)]
             table = emu.read("aero_table", 6)
             cls.aero = [(signed(table[2 * k]), signed(table[2 * k + 1])) for k in range(3)]
-            cls.rate = list(emu.read("tyre_rate", 3))
+            rates = list(emu.read("tyre_rate", 9))      # a row for each asphalt: S, M, H
+            cls.rates = [rates[3 * k:3 * k + 3] for k in range(3)]
+            cls.asphalt = emu.read("asphalt", 1)[0]
+            cls.rate = cls.rates[cls.asphalt]
             cls.speeds = list(emu.read("corner_speed", WAYPOINTS))
             cls.choices = []
             for row, mask in (None, None), down, down, up, up, up, (9, 0xFE), (9, 0xFD):
@@ -1648,6 +1655,16 @@ class Tyres(unittest.TestCase):
             for _ in range(600):
                 emu.run(1)
                 cls.nearly.append(cars()[0])
+            cls.by_asphalt = []                     # each surface wears by its own row
+            for level in range(3):
+                emu.restore(waiting)
+                start_race(emu)
+                emu.write("asphalt", level)
+                run = []
+                for _ in range(700):
+                    emu.run(1)
+                    run.append(cars())
+                cls.by_asphalt.append(run)
             emu.restore(waiting)                    # practice: no tyres
             start_race(emu)
             emu.write("race_laps", CONST["PRACTICE"])
@@ -1679,6 +1696,25 @@ class Tyres(unittest.TestCase):
         self.assertEqual(len(set(map(tuple, letters.values()))), 3)
         for c in self.choices:
             self.assertEqual(c[4], letters[c[0]], "leftovers of another letter")
+
+    def test_the_asphalt_sets_the_wear(self):
+        self.assertEqual(self.asphalt, CIRCUITS[0].asphalt)
+        for level, run in enumerate(self.by_asphalt):
+            seen = set()
+            for c in range(CARS):
+                for a, b in zip((f[c] for f in run), (f[c] for f in run[1:])):
+                    if b.turn and not (a.pit or b.pit) and b.wear < CONST["TYRE_LIFE"] * 256:
+                        self.assertEqual(b.wear - a.wear, self.rates[level][b.tyre] + signed(b.hard), (level, c))
+                        seen.add(b.tyre)
+            self.assertTrue(seen, level)
+        for soft, medium, hard in self.rates:       # or the harder one would be of no use there
+            self.assertGreater(soft, medium)
+            self.assertGreater(medium, hard)
+        for compound in range(3):                   # rougher never wears less, and somewhere more
+            column = [row[compound] for row in self.rates]
+            self.assertEqual(column, sorted(column))
+            self.assertLess(column[0], column[2])
+            self.assertGreaterEqual(column[0] - 1, 0, "SAVE takes one off: the wear is not negative")
 
     def test_wear_frame_by_frame(self):
         for compound, (run, _) in self.races.items():
@@ -1802,6 +1838,10 @@ class Tyres(unittest.TestCase):
 
 @unittest.skipUnless(HEADLESS.exists() and ROMS.exists(), "BluePixel headless not found")
 class Pit(unittest.TestCase):
+    def test_a_rival_stops_early_on_worn_tyres(self):
+        asked = [any(f[c].box or f[c].pit or f[c].stops for f in self.worn) for c in range(3)]
+        self.assertEqual(asked, [False, True, False], "player, worn rival, fresh rival")
+
     @classmethod
     def setUpClass(cls):
         from bluepixel_adapter import BluePixel
@@ -1845,6 +1885,16 @@ class Pit(unittest.TestCase):
                 emu.run(1)
                 cls.stop.append(cars())
             cls.ok = panel(48, 7, 173, 11)
+            # A rival does not wait for its lap on worn out tyres; the player is not told.
+            emu.restore(start)
+            for c in range(CARS):
+                poke(c, PIT_LAP=99)
+            for c in (0, 1):
+                emu.write(address + c * SIZE + CONST["CAR_WEAR"] + 1, CONST["TYRE_WORN"])
+            cls.worn = []
+            while len(cls.worn) < 3000 and (not cls.worn or min(c.lap for c in cls.worn[-1][:3]) < 3):
+                emu.run(1)
+                cls.worn.append(cars())
             # All of them on the same lap.
             emu.restore(start)
             for c in range(CARS):
@@ -2445,7 +2495,10 @@ class Strategy(unittest.TestCase):
             first = emu.save()
             cls.rows = [tap(k)[0][1] for k in (cls.DOWN, cls.DOWN, cls.DOWN, cls.UP, cls.UP)]
             emu.restore(first)
-            cls.circuits = [tap(cls.RIGHT) for _ in range(len(CIRCUITS))] + [tap(cls.LEFT)]
+            cls.circuits, cls.asphalts = [], []
+            for key in [cls.RIGHT] * len(CIRCUITS) + [cls.LEFT]:
+                cls.circuits.append(tap(key))
+                cls.asphalts.append(byte("asphalt"))
             cls.same_picks = picks()
             emu.restore(first)
             tap(cls.DOWN)
@@ -2504,6 +2557,15 @@ class Strategy(unittest.TestCase):
         level = part.count(CONST["FUEL_BYTE"])
         self.assertEqual(part, [CONST["FUEL_BYTE"]] * level + [CONST["FUEL_EMPTY_BYTE"]] * (width - level))
         return level
+
+    def test_the_circuit_shows_its_wear(self):
+        x, width = CONST["MENU_WEAR_BAR_X"], 6
+        for (state, screen), asphalt in [(self.first[:2], CIRCUITS[0].asphalt)] + [
+                (shot, level) for shot, level in zip(self.circuits, self.asphalts)]:
+            circuit = CIRCUITS[state[2]]
+            self.assertEqual(asphalt, circuit.asphalt, circuit.name)
+            self.assertEqual(self.row(screen, state, 0, CONST["MENU_WEAR_X"], 4, CONST["MENU_LINE2"]), "WEAR")
+            self.assertEqual(self.bar(screen, 0, x, width), 2 * (circuit.asphalt + 1), circuit.name)
 
     def rivals(self, screen):
         out = []

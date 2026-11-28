@@ -242,7 +242,15 @@ _md_name:
     call menu_under
     ld hl, #menu_laps
     ld b, #(MENU_LAPS_X + 6)
-    jp menu_under
+    call menu_under
+    ld hl, #menu_wear            ;; how fast its asphalt wears the tyres
+    ld b, #MENU_WEAR_X
+    call menu_under
+    ld a, (asphalt)
+    inc a
+    add a, a                     ;; 2, 4 or 6
+    ld bc, #(MENU_WEAR_BAR_X * 256 + 6)
+    jp menu_bar
 _md_choice:
     dec a
     jr nz, _md_aero
@@ -442,4 +450,5 @@ menu_life:    .asciz "LIFE"
 menu_speed:   .asciz "SPEED"
 menu_corner:  .asciz "CORNER"
 menu_laps:    .asciz "LAPS"
+menu_wear:    .asciz "WEAR"
 menu_cursor:  .asciz ">"
