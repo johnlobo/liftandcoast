@@ -1,6 +1,74 @@
 # LIFT AND COAST
 
-Proyecto creado con `glasnost new` (plantilla `ecs-welcome`, framework 2.0.0-beta.2-100-gd1c8996).
+Juego de estrategia de carreras para Amstrad CPC (Z80, Mode 0). No conduces: decides. Tu coche rojo sale
+último y corre solo contra tres rivales; tú eliges circuito, neumáticos, aerodinámica, cuándo parar en boxes
+y cuánto apretar, con un depósito que no llega para ir a fondo toda la carrera.
+
+![Pantalla de estrategia](docs/img/strategy.png)
+
+![Carrera en LA U](docs/img/race.png)
+
+![Resultado](docs/img/result.png)
+
+## Cómo se juega
+
+1. **Pantalla de estrategia.** Arriba y abajo mueven el cursor; izquierda y derecha cambian circuito,
+   neumático y aero. Verás la forma del circuito, cuánto desgasta su asfalto (`WEAR`) y qué llevan los rivales.
+   Espacio o disparo lleva a la parrilla.
+2. **Parrilla.** Cualquier tecla da la salida.
+3. **Carrera.** Izquierda y derecha cambian el empuje (`SAVE`, `NORM`, `PUSH`): más punta y más consumo y
+   desgaste, o al revés. Abajo pide o anula la parada; arriba elige qué neumáticos te pondrán.
+   Parar es obligatorio: cada carrera usa dos compuestos.
+4. **Resultado.** Puesto, tiempos, estrategia de cada coche y tu mejor vuelta. Una tecla vuelve a la estrategia.
+
+Funciona con teclado (cursores y espacio) o joystick.
+
+## Compilar
+
+Probado en Ubuntu 24.04. El proyecto necesita el SDK [GlasnostFWK](https://github.com/johnlobo/GlasnostFWK)
+y vive dentro de su carpeta `projects/`. Para los tests hace falta además
+[BluePixel](https://github.com/johnlobo/BluePixel) al lado del SDK:
+
+```
+carpeta/
+├── GlasnostFWK/
+│   └── projects/liftandcoast/   este repositorio
+└── BluePixel/                   solo para los tests
+```
+
+```sh
+git clone https://github.com/johnlobo/GlasnostFWK.git
+git clone https://github.com/johnlobo/liftandcoast.git GlasnostFWK/projects/liftandcoast
+cd GlasnostFWK
+bin/glasnost install-deps          # Boost, bison, flex... (una vez)
+bin/glasnost install-toolchain     # compila CPCTelera Next en .toolchain/ (una vez, unos minutos, sin sudo)
+bin/glasnost doctor                # todo en OK
+cd projects/liftandcoast
+../../bin/glasnost build           # escribe build/liftandcoast.dsk y build/liftandcoast.cdt
+```
+
+## Jugar
+
+- **En el navegador:** abre [BluePixel Web](https://johnlobo.github.io/BluePixel/), carga
+  `build/liftandcoast.dsk` en **File → Drive A:** y escribe `RUN"LIFTANDC`.
+- **En tu emulador:** `../../bin/glasnost run` abre el DSK; la primera vez te ayuda a elegir emulador.
+- **En un CPC real:** copia el `.dsk` a disquete o a tu lector de tarjetas. Aún no se ha probado en hardware real.
+
+## Pruebas
+
+Los tests juegan carreras en BluePixel headless y comprueban la pista, el tráfico, los boxes, el desgaste, el
+combustible y cada pantalla, leyendo memoria y vídeo del CPC emulado.
+
+```sh
+cd ../../../BluePixel && LDFLAGS="-static" tools/build-headless.sh && cd -   # una vez
+../../bin/glasnost build && scripts/run_tests.py                             # 152 tests, unos 2 a 3 minutos con 4 núcleos
+scripts/run_tests.py Tyres Pit                                               # solo esas clases
+```
+
+Las ROMs del CPC salen de `BluePixel/web/roms`. Con otras rutas usa `BLUEPIXEL_HEADLESS` y `BLUEPIXEL_ROMS`.
+
+## Cómo funciona
+
 Cuatro coches autónomos corren en uno de cinco circuitos: giran en arco con 16 direcciones, levantan el pie antes
 de cada curva y adelantan por otro de los tres carriles gracias al rebufo. El ritmo de cada coche varía en cada
 vuelta. El juego empieza en la pantalla de estrategia (`menu.s`): arriba y abajo mueven el cursor, izquierda y derecha cambian
@@ -51,15 +119,7 @@ meta. Cuando han llegado todos sale el resultado: puesto, tiempo o diferencia (`
 todos), neumáticos, vuelta de la parada, mejor vuelta (`!` la más rápida) y de tu coche aero, combustible sobrante y
 tiempo en boxes. Se queda hasta que pulsas una tecla y vuelve a la pantalla de estrategia (`result.s`).
 
-```sh
-glasnost build      # compila a build/ (LIFTANDC.BIN, .CDT y .DSK)
-glasnost run        # abre el .DSK en el emulador: RUN"LIFTANDC
-glasnost test       # comprueba el proyecto y que compila
-glasnost config --title "OTRO TITULO"   # cambia título, vídeo o memoria extendida
-```
-
-`python3 -m unittest discover -s tests -v` (tras compilar) juega en BluePixel headless y
-comprueba vueltas completas, coche siempre en asfalto, 50 pasos por segundo y pantalla limpia.
+## Ficheros
 
 Las esquinas redondeadas de la pista salen de `scripts/gen_corners.py` (`corner_*.png`) y las coloca
 `gen_circuits.py`.
@@ -88,6 +148,13 @@ Tu código se reparte por funcionalidad (constantes, macros y `.globl` en `commo
 | `pit.s` | calle de boxes y máquina de estados de la parada |
 | `traffic.s` | adelantamientos, cambios de carril, rebufo, ritmo de los de delante |
 
+Un fichero nuevo se añade a `game_sources` de `glasnost.manifest.json`. Lo que otro fichero
+necesite de él se declara con `::` en la etiqueta y `.globl` en `common.inc`. `jr` y `djnz` no
+cruzan ficheros: usa `jp` o `call`. Lo que escribe `glasnost`
+(`generated/`, y las claves `name`, `amsdos_name`, `profile`, `transparency` y
+`extended_memory` de `glasnost.manifest.json`) se regenera con `glasnost config`: no lo
+edites a mano.
+
 ## Medir las decisiones del jugador
 
 `scripts/levers.py [carreras]` conduce las mismas carreras cambiando una sola decisión (gomas, aero, vuelta de parada,
@@ -98,25 +165,3 @@ empuje) y los perfiles `expert` y `poor`; `--grid` recorre las 18 combinaciones 
 en unos dos tercios del tiempo. `--screen` mide como se juega; las órdenes que el script da en carrera llegan en otro
 instante en cada modo, así que dos tablas solo se comparan si son del mismo. Para ir antes al grano: primero todas las
 variantes con pocas carreras (`levers.py 4 --grid`) y luego muchas solo para las finalistas (`levers.py 24 --only ...`).
-
-## Pruebas
-
-`../../bin/glasnost build && scripts/run_tests.py` corre cada clase de `tests/test_circuit.py` en un proceso, tantos a la
-vez como núcleos (unos 3 minutos con 4, frente a 8 en serie). `scripts/run_tests.py Tyres Pit` corre solo esas.
-
-Un fichero nuevo se añade a `game_sources` de `glasnost.manifest.json`. Lo que otro fichero
-necesite de él se declara con `::` en la etiqueta y `.globl` en `common.inc`. `jr` y `djnz` no
-cruzan ficheros: usa `jp` o `call`. Lo que escribe `glasnost`
-(`generated/`, y las claves `name`, `amsdos_name`, `profile`, `transparency` y
-`extended_memory` de `glasnost.manifest.json`) se regenera con `glasnost config`: no lo
-edites a mano. Para usar un sistema del framework añade su componente
-en `ecs.components` y su módulo en `modules` de `glasnost.manifest.json`, y ejecuta
-`glasnost config` para regenerar lo generado. Guía paso a paso (mapa y sprites importados de PNG y TMX,
-animación, colisiones): `docs/guide/first-game.md` en el SDK.
-
-## Repositorio
-
-Este proyecto es un repositorio Git independiente del framework y no tiene remoto.
-Crea el suyo en tu hosting y enlázalo con `glasnost remote <URL>` (rechaza la URL del
-framework); después, `git push -u origin main`. `glasnost update` solo usa ramas locales:
-no hace fetch ni push.
