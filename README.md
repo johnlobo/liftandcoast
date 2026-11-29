@@ -49,6 +49,8 @@ cd projects/liftandcoast
 
 ## Jugar
 
+Sin compilar: descarga `liftandcoast.dsk` de la última [release](https://github.com/johnlobo/liftandcoast/releases/latest).
+
 - **En el navegador:** abre [BluePixel Web](https://johnlobo.github.io/BluePixel/), carga
   `build/liftandcoast.dsk` en **File → Drive A:** y escribe `RUN"LIFTANDC`.
 - **En tu emulador:** `../../bin/glasnost run` abre el DSK; la primera vez te ayuda a elegir emulador.
