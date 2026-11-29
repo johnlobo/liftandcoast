@@ -8,19 +8,8 @@
   "extended_memory": false,
   "modules": [
     "core/system.s",
-    "core/ecs_manager.s",
-    "core/ecs_behavior.s",
-    "core/ecs_motion.s",
-    "core/ecs_input.s",
-    "extensions/physics_platform.s",
-    "core/input.s",
     "video/video.s",
-    "video/sprite.s",
-    "video/ecs_render.s",
-    "ui/text.s",
-    "resources/zx7b.s",
-    "extensions/tilemap.s",
-    "extensions/tilemap_render.s"
+    "ui/text.s"
   ],
   "game_sources": [
     "main.s",
@@ -42,13 +31,5 @@
     "common.inc",
     "generated/project.inc",
     "assets/generated/assets.inc"
-  ],
-  "ecs": {
-    "x_format": "u8",
-    "y_format": "u8",
-    "components": [
-      "behavior",
-      "input"
-    ]
-  }
+  ]
 }
